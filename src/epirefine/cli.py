@@ -57,6 +57,16 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--max-redundancy", type=float, default=0.3,
                    help="don't include a contig when at least this share of its k-mers is already in the bin "
                         "(1 = no redundancy check)")
+    g.add_argument("--kmer-check", action="store_true",
+                   help="block a placement when the contig's tetranucleotide composition is further from the bin's "
+                        "than that of 99%% of 200 pieces of the bin's own sequence of the contig's length (status "
+                        "kmer_mismatch; contig_decisions.tsv columns kmer_*); off by default")
+    g.add_argument("--kmer-check-exempt", metavar="FILE",
+                   help="with --kmer-check: contigs that skip the check, one name per line (e.g. plasmids and viruses, "
+                        "whose composition differs from their host's; default: none)")
+    g.add_argument("--kmer-check-scope", choices=["placements", "inclusions"], default="placements",
+                   help="with --kmer-check: check inclusions of unbinned contigs and moves of flagged contigs "
+                        "(placements), or inclusions only")
     g.add_argument("--p-unknown", type=float, help="prior probability that an unbinned contig's genome has no bin "
                                                   "(default: estimated from the unbinned contigs)")
 
@@ -316,7 +326,8 @@ def main(argv=None):
                 redundancy_order=a.redundancy_order, unknown_prior=a.unknown_prior,
                 unknown_prior_strength=a.unknown_prior_strength, unknown_share=a.unknown_share,
                 temperature_law=a.temperature_law, evidence_temperature=a.evidence_temperature, relatives=a.relatives,
-                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory)
+                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, kmer_check=a.kmer_check,
+                kmer_check_exempt=a.kmer_check_exempt, kmer_check_scope=a.kmer_check_scope)
         except InputError as e:
             # a problem with the inputs or options: the message says what; no traceback needed
             log(f"ERROR: {e}")

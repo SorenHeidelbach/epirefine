@@ -47,6 +47,8 @@ One row per contig of the assembly.
 | `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site ([below](#coverage-and-the-two-gates)); 0 for a contig without motif sites; below `--min-contig-coverage` (10) it gets no call |
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
+| `kmer_check`, `kmer_bin` | only with `--kmer-check`: the result of the composition check for a placement into `kmer_bin` (`passed`, `blocked`, `not_assessable` (the bin is too small), `exempt` (listed in `--kmer-check-exempt`); empty for contigs not checked) |
+| `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_distance_ratio` | only with `--kmer-check`: share (%) of the bin's own pieces that are closer to the bin than the contig is; the number of pieces and their length (bp; shorter than the contig when the bin cannot hold 20 pieces of its length); the contig's distance divided by the 99th percentile of the pieces' (above 1 = blocked) |
 
 ### Statuses
 
@@ -59,6 +61,7 @@ One row per contig of the assembly.
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
+| `kmer_mismatch` | unbinned; would be included, but `--kmer-check` blocked it: its tetranucleotide composition is further from the bin's than 99% of the bin's own pieces of its length. A contaminant whose move was blocked stays `contaminant` | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
 | `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
@@ -100,7 +103,8 @@ columns), so scripts written for that format read them unchanged.
 - **`include_contigs.tsv`**: inclusion candidates with probability ≥ 0.5: `contig`, `bin` (its current bin or
   `unbinned`), `assigned_bin`, `method`, `prob`, `mean_prob`, `confidence` (`high_confidence` ≥ 0.95,
   `medium_confidence` ≥ 0.8, `low_confidence` ≥ 0.5; `dropped_redundant` for a candidate that reached the inclusion
-  threshold but was not added because the bin already holds its sequence). This lists candidates, not decisions:
+  threshold but was not added because the bin already holds its sequence; `dropped_kmer_mismatch` for one that
+  `--kmer-check` blocked). This lists candidates, not decisions:
   inclusion is applied at 0.9 (0.95 for a bin without detected methylation), so some `medium_confidence` rows are
   applied and the contigs actually added are those with status `included` or `moved` in `contig_decisions.tsv`.
   When the calibration guard fires (`params.json` `calibration_guard.fired`), the file has its header and no row.
@@ -246,7 +250,9 @@ string `"inf"` (a `tau` of `"inf"` means no variation between a contig and its b
 Memory: `tables_in_memory` (`--tables-in-memory`). The rule
 variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_leave_out`, `gate_unweighted`,
 `eps_gated`, `unknown_prior`, `unknown_prior_strength`, `two_state_warning`, `redundancy_order`,
-`siteless_bin_guard`. The calibration-core options: `temperature_law`, `evidence_temperature`.
+`siteless_bin_guard`. The composition check: `kmer_check`, `kmer_check_exempt` (the file's path), `kmer_check_scope`;
+with `--kmer-check`, `kmer_check_result` holds the counts of placements `passed`, `blocked`, `not_assessable` and
+`exempt`, `n_exempt_listed` (names in the file) and `seconds`. The calibration-core options: `temperature_law`, `evidence_temperature`.
 `relatives` and `unknown_share` hold the values used (`community-only` and `t1` by default), not `null`.
 
 **Fitted values.**
