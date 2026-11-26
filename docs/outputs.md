@@ -48,7 +48,7 @@ One row per contig of the assembly.
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
 | `kmer_check`, `kmer_bin` | only with `--kmer-check`: the result of the composition check for a placement into `kmer_bin` (`passed`, `blocked`, `not_assessable` (the bin is too small), `exempt` (listed in `--kmer-check-exempt`); empty for contigs not checked) |
-| `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_contig_windows`, `kmer_distance_ratio` | only with `--kmer-check`: share (%) of the bin's own pieces whose distance to the bin is below the contig's (for a long contig, below the median of its pieces' distances); the number of the bin's pieces and their length (bp; at most `--kmer-check-max-window`, and shorter when the bin cannot hold 20 pieces of that length); the number of the contig's own windows (1 = the contig is one point, more = its median distance is compared); the contig's distance (or median) divided by the 99th percentile of the pieces' distances (above 1 = blocked) |
+| `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_contig_windows`, `kmer_distance_ratio` | only with `--kmer-check`: share (%) of the bin's own pieces whose distance to the bin is below the contig's (for a long contig, below the median of its pieces' distances); the number of the bin's pieces and their length (bp: the contig's length below twice `--kmer-check-max-window`, else that cap; 0 when the bin cannot hold 20 pieces of that length); the number of the contig's own windows (1 = the whole contig, more = its median distance is compared); the contig's distance (or median) divided by the `--kmer-check-percentile` percentile of the pieces' distances (blocked above `--kmer-check-margin`) |
 
 ### Statuses
 
@@ -61,7 +61,7 @@ One row per contig of the assembly.
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
-| `kmer_mismatch` | unbinned; would be included, but `--kmer-check` blocked it: its tetranucleotide composition is further from the bin's than 99% of the bin's own pieces of its length. A contaminant whose move was blocked stays `contaminant` | no |
+| `kmer_mismatch` | unbinned; would be included, but `--kmer-check` blocked it: its tetranucleotide distance to the bin is more than `--kmer-check-margin` times the `--kmer-check-percentile` percentile of the bin's own pieces of its length. A contaminant whose move was blocked stays `contaminant` | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
 | `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
@@ -251,9 +251,9 @@ Memory: `tables_in_memory` (`--tables-in-memory`). The rule
 variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_leave_out`, `gate_unweighted`,
 `eps_gated`, `unknown_prior`, `unknown_prior_strength`, `two_state_warning`, `redundancy_order`,
 `siteless_bin_guard`. The composition check: `kmer_check`, `kmer_check_exempt` (the file's path), `kmer_check_scope`,
-`kmer_check_max_window`;
+`kmer_check_max_window`, `kmer_check_percentile`, `kmer_check_margin`;
 with `--kmer-check`, `kmer_check_result` holds the counts of placements `passed`, `blocked`, `not_assessable` and
-`exempt`, `n_exempt_listed` (names in the file) and `seconds`. The calibration-core options: `temperature_law`, `evidence_temperature`.
+`exempt`, `n_exempt_listed` (names in the file), `n_exempt_matched` (of those, contigs of the assembly) and `seconds`. The calibration-core options: `temperature_law`, `evidence_temperature`.
 `relatives` and `unknown_share` hold the values used (`community-only` and `t1` by default), not `null`.
 
 **Fitted values.**

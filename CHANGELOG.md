@@ -23,7 +23,17 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   `kmer_check`, `kmer_bin`, `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_contig_windows`,
   `kmer_distance_ratio`, and `kmer_check_result` in `params.json`. Without the option the outputs are byte-identical
   to those before (30 of 30 realistic development communities).
-- Measured effect of `--kmer-check` (development data, 30 realistic development communities, reporting set >= 10x
+- **Tuned down to serious outliers** (user, 2026-11-26: "this is a check for serious outliers"): blocked only when
+  the distance is more than `--kmer-check-margin` (default 2, provisional) times the `--kmer-check-percentile`
+  (default 99) percentile of the bin's windows; `kmer_distance_ratio` is that distance over the percentile. Windows
+  are no longer shortened: a bin that cannot hold 20 disjoint windows of the length used is not assessable (on six
+  real samples 7 of 8 shortened checks had blocked placements Hi-C agreed with). A contig shorter than twice
+  `--kmer-check-max-window` is compared whole, against bin windows of its own length (no longer through its centred
+  window). The run logs how many exemption names are contigs of the assembly (`n_exempt_matched`) and warns at 0.
+  Development simulations: own pieces blocked 0.07% (was 1.6%), foreign pieces of another order or phylum still
+  blocked (Rhodococcus <- Parageobacillus 91-100%, Shewanella <- Comamonas 97-100% from 50 kb), relatives within a
+  class or family pass (Rhodopseudomonas <- Azospirillum 0-2%, E. coli <- S. bongori 0%).
+- Measured effect of `--kmer-check` at the first setting (margin 1, with window shortening) (development data, 30 realistic development communities, reporting set >= 10x
   and >= 5 kb, exemption list = geNomad plasmid and virus contigs): default model, wrong placements 13 -> 3 and right
   placements 913 -> 902 (1.2% lost; placement precision 98.6% -> 99.7%, put-back recall 83.2% -> 81.9%); with
   `--unknown-prior bins`, wrong placements 434 -> 124 and right 1009 -> 998 (precision 69.9% -> 88.9%). Flags

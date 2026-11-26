@@ -58,29 +58,46 @@ def test_canonical_index_merges_reverse_complements():
 
 def test_single_contig_bin_gives_windows_along_its_contig():
     rng = np.random.default_rng(1)
-    contig = rng.integers(0, 4, 300_000).astype(np.uint8)
+    contig = rng.integers(0, 4, 2_000_000).astype(np.uint8)  # holds 22 disjoint windows of 90 kb
     ix, total = _bin(contig, len(contig))
     piece = rng.integers(0, 4, 10_000).astype(np.uint8)
     r = C.check_one(C.tetra_index(piece), 10_000, ix, total, np.random.default_rng(2))
     assert r["status"] in (C.PASSED, C.BLOCKED) and r["windows"] == 200 and r["window_length"] == 10_000
-    # a contig longer than the bin's 20 disjoint windows allow: shorter windows, cut from both
+    # below twice the cap: the whole contig against bin windows of its own length (up to 2 x 50 kb)
+    r = C.check_one(C.tetra_index(rng.integers(0, 4, 90_000).astype(np.uint8)), 90_000, ix, total,
+                    np.random.default_rng(2))
+    assert (r["window_length"], r["contig_windows"]) == (90_000, 1)
+    # from twice the cap: windows of the cap from both
     r = C.check_one(C.tetra_index(rng.integers(0, 4, 100_000).astype(np.uint8)), 100_000, ix, total,
                     np.random.default_rng(2))
-    assert r["window_length"] == 15_000 and r["windows"] == 200 and r["contig_windows"] == 6
-    # one point: a contig shorter than twice the window it is compared through (its centred window)
-    r = C.check_one(C.tetra_index(rng.integers(0, 4, 25_000).astype(np.uint8)), 25_000, ix, total,
-                    np.random.default_rng(2))
-    assert r["window_length"] == 15_000 and r["contig_windows"] == 1
+    assert (r["window_length"], r["contig_windows"], r["windows"]) == (50_000, 2, 200)
+    assert r["ratio"] == pytest.approx(r["distance"] / r["threshold"])
 
 
 def test_bin_too_small_is_not_assessable():
+    """No shortened windows: a bin that cannot hold 20 disjoint windows of the length used is not assessable."""
     rng = np.random.default_rng(1)
-    ix, total = _bin(rng.integers(0, 4, 15_000).astype(np.uint8), 15_000)  # 20 windows of 1 kb do not fit
+    ix, total = _bin(rng.integers(0, 4, 95_000).astype(np.uint8), 95_000)  # 19 windows of 5 kb
     r = C.check_one(C.tetra_index(rng.integers(0, 4, 5000).astype(np.uint8)), 5000, ix, total, np.random.default_rng(0))
-    assert r["status"] == C.NOT_ASSESSABLE and r["windows"] == 0 and np.isnan(r["percentile"])
-    assert C.window_length(5000, np.array([15_000]), 20, 1000) == 0
-    assert C.window_length(5000, np.array([100_000]), 20, 1000) == 5000
-    assert C.window_length(5000, np.array([50_000, 40_000]), 20, 1000) == 4444  # 11 + 9
+    assert r["status"] == C.NOT_ASSESSABLE and r["windows"] == 0 and np.isnan(r["percentile"]) and np.isnan(r["ratio"])
+    assert C.window_length(5000, np.array([95_000])) == 0
+    assert C.window_length(5000, np.array([100_000])) == 5000
+    assert C.window_length(5000, np.array([50_000, 49_999])) == 0           # 10 + 9
+    assert C.window_length(120_000, np.array([1_000_000])) == 50_000       # 20 windows of the cap
+    assert C.window_length(90_000, np.array([1_000_000])) == 0             # 11 windows of 90 kb
+
+
+def test_margin_blocks_only_serious_outliers(genomes):
+    """The margin scales the threshold: a check blocked at margin 1 with ratio r passes at any margin >= r; the
+    100th percentile is the maximum of the bin's windows."""
+    own, foreign = genomes
+    ix, total = _bin(own[:1_200_000], 60_000)
+    f = foreign[:20_000]
+    r1 = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=99, margin=1)
+    rr = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=99, margin=r1["ratio"])
+    assert r1["status"] == C.BLOCKED and rr["status"] == C.PASSED and rr["ratio"] == r1["ratio"]
+    m = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=100, margin=1)
+    assert m["threshold"] >= r1["threshold"] and m["percentile"] == r1["percentile"]
 
 
 def test_foreign_is_blocked_and_own_pieces_about_one_percent(genomes):
@@ -94,13 +111,15 @@ def test_foreign_is_blocked_and_own_pieces_about_one_percent(genomes):
     rates = {}
     for L, n in ((5000, 300), (20_000, 150), (50_000, 60), (200_000, 60)):
         own_b = for_b = 0
+        kw = dict(percentile=99, margin=1)  # the first setting: these synthetic genomes are separated at any margin
         for _ in range(n):
             a = int(rng.integers(0, len(held) - L))
-            r = C.check_one(C.tetra_index(held[a:a + L]), L, ix, total, rng)
+            r = C.check_one(C.tetra_index(held[a:a + L]), L, ix, total, rng, **kw)
             assert r["contig_windows"] == (4 if L == 200_000 else 1) and r["window_length"] == min(L, C.MAX_WINDOW)
+            assert np.isfinite(r["ratio"])
             own_b += r["status"] == C.BLOCKED
             a = int(rng.integers(0, len(foreign) - L))
-            for_b += C.check_one(C.tetra_index(foreign[a:a + L]), L, ix, total, rng)["status"] == C.BLOCKED
+            for_b += C.check_one(C.tetra_index(foreign[a:a + L]), L, ix, total, rng, **kw)["status"] == C.BLOCKED
         rates[L] = (100 * own_b / n, 100 * for_b / n)
     print("false-block rate on own pieces / block rate on foreign pieces (%):", rates)
     for L, (o, f) in rates.items():
@@ -137,9 +156,9 @@ class _Asm:
 
 def test_same_result_for_any_thread_count_and_order(genomes):
     own, foreign = genomes
-    seqs = {f"b{k}": own[k * 100_000:(k + 1) * 100_000] for k in range(8)}
+    seqs = {f"b{k}": own[k * 150_000:(k + 1) * 150_000] for k in range(8)}
     seqs.update({f"f{k}": foreign[k * 30_000:(k + 1) * 30_000] for k in range(6)})
-    seqs.update({f"o{k}": own[1_000_000 + k * 20_000:1_000_000 + (k + 1) * 20_000] for k in range(6)})
+    seqs.update({f"o{k}": own[1_300_000 + k * 20_000:1_300_000 + (k + 1) * 20_000] for k in range(6)})
     asm = _Asm(seqs)
     members = {0: list(range(0, 4)), 1: list(range(4, 8))}
     cands = [(8 + k, k % 2) for k in range(12)]
@@ -226,13 +245,67 @@ def test_run_with_the_check_same_for_any_worker_count(community, base_run, tmp_p
 
 
 def test_no_contig_of_the_bin_as_long_as_the_contig():
-    """Bin of eight 30 kb contigs, contig of 40 kb: no window of 40 kb fits; the window shrinks to the longest
-    length of which the bin holds 20 disjoint windows (10 kb: 3 per contig = 24), and the contig is judged by the
-    median of its 4 windows of that length."""
+    """Bin of eight 30 kb contigs, contig of 40 kb: no 40 kb window fits, so the check is not assessable (windows
+    are never shortened: on real samples 7 of 8 shortened checks blocked placements Hi-C agreed with)."""
     rng = np.random.default_rng(3)
     ix, total = _bin(rng.integers(0, 4, 240_000).astype(np.uint8), 30_000)
     r = C.check_one(C.tetra_index(rng.integers(0, 4, 40_000).astype(np.uint8)), 40_000, ix, total,
                     np.random.default_rng(0))
-    assert (r["window_length"], r["contig_windows"], r["windows"]) == (10_000, 4, 200)
-    assert C.disjoint_windows(np.array([30_000] * 8), 10_000) >= C.MIN_WINDOWS > C.disjoint_windows(
-        np.array([30_000] * 8), 10_001)
+    assert r["status"] == C.NOT_ASSESSABLE and r["window_length"] == 0
+
+
+def _forced(block_names):
+    """composition_check with the named contigs forced to blocked (the real check for every other one)."""
+    real = C.composition_check
+
+    def fake(asm, candidates, *a, **k):
+        res = real(asm, candidates, *a, **k)
+        return [dict(r, status=C.BLOCKED) if asm.names[c] in block_names else r for (c, _), r in zip(candidates, res)]
+    return fake
+
+
+def test_blocked_move_keeps_the_flag(community, base_run, tmp_path, monkeypatch):
+    """A blocked move: the contig stays flagged (status contaminant, listed in bin_contamination.tsv, out of its
+    bin) and is not placed; with --kmer-check-scope inclusions the same move is not checked and goes ahead."""
+    base = base_run.decisions
+    moved = sorted(c for c, r in base.items() if r["status"] == "moved")
+    if not moved:
+        pytest.skip("the synthetic community has no move")
+    m = moved[0]
+    monkeypatch.setattr(C, "composition_check", _forced({m}))
+    out = copy_cache(base_run, tmp_path / "out")
+    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True)
+    d = run.decisions
+    assert d[m]["status"] == "contaminant" and d[m]["new_bin"] == "" and d[m]["kmer_check"] == "blocked"
+    assert m in set(run.table("bin_contamination.tsv")["contig"])
+    assert m not in set(run.table("new_contig_bin.tsv")["contig"])
+    out2 = copy_cache(base_run, tmp_path / "out2")
+    run2 = run_pipeline(**community.args(out2), cache_dir=str(out2 / "cache"), kmer_check=True,
+                        kmer_check_scope="inclusions")
+    d2 = run2.decisions
+    assert d2[m]["status"] == "moved" and d2[m]["kmer_check"] == ""
+    assert all(r["kmer_check"] == "" for c, r in d2.items() if base[c]["status"] == "moved")
+
+
+def test_too_small_bins_inside_a_run_block_nothing(community, base_run, tmp_path, monkeypatch):
+    """Bins that cannot hold the required disjoint windows: every check is not_assessable and every decision is
+    that of the run without the check."""
+    monkeypatch.setattr(C, "MIN_WINDOWS", 10 ** 9)
+    real = C.composition_check
+    monkeypatch.setattr(C, "composition_check", lambda *a, **k: real(*a, **dict(k, min_windows=10 ** 9)))
+    out = copy_cache(base_run, tmp_path / "out")
+    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True)
+    d, base = run.decisions, base_run.decisions
+    checked = [r for r in d.values() if r["kmer_check"] != ""]
+    assert checked and all(r["kmer_check"] == "not_assessable" for r in checked)
+    for c, r in base.items():
+        assert (d[c]["status"], d[c]["new_bin"]) == (r["status"], r["new_bin"]), c
+
+
+def test_exemption_names_matched_are_logged(community, base_run, tmp_path):
+    ex = tmp_path / "exempt.txt"
+    ex.write_text("no_such_contig\n")
+    out = copy_cache(base_run, tmp_path / "out")
+    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True, kmer_check_exempt=str(ex))
+    res = json.loads((run.out / "params.json").read_text())["kmer_check_result"]
+    assert res["n_exempt_listed"] == 1 and res["n_exempt_matched"] == 0

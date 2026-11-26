@@ -4,6 +4,7 @@ import argparse
 import sys
 import traceback
 
+from . import composition
 from .calibrate import DEFAULT_LENGTHS
 
 
@@ -58,17 +59,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="don't include a contig when at least this share of its k-mers is already in the bin "
                         "(1 = no redundancy check)")
     g.add_argument("--kmer-check", action="store_true",
-                   help="block a placement when the contig's tetranucleotide composition is further from the bin's "
-                        "than that of 99%% of 200 pieces of the bin's own sequence of the contig's length; a contig "
-                        "at least twice --kmer-check-max-window long is cut into windows of that length and the median "
-                        "of their distances is compared with the bin's windows of that length (status "
-                        "kmer_mismatch; contig_decisions.tsv columns kmer_*); off by default")
+                   help="block a placement when the contig's tetranucleotide composition is a serious outlier: its "
+                        "distance to the bin is above --kmer-check-margin x the --kmer-check-percentile-th percentile "
+                        "of 200 pieces of the bin's own sequence of the contig's length (a contig at least twice "
+                        "--kmer-check-max-window long: the median of its windows of that length); status "
+                        "kmer_mismatch; contig_decisions.tsv columns kmer_*; off by default")
     g.add_argument("--kmer-check-exempt", metavar="FILE",
                    help="with --kmer-check: contigs that skip the check, one name per line (e.g. plasmids and viruses, "
                         "whose composition differs from their host's; default: none)")
     g.add_argument("--kmer-check-max-window", type=int, default=50_000,
                    help="with --kmer-check: longest window (bp, default 50000); longer contigs are compared through "
                         "windows of this length, taken from both the contig and the bin")
+    g.add_argument("--kmer-check-percentile", type=float, default=composition.PERCENTILE,
+                   help="with --kmer-check: the percentile of the bin's pieces' distances the contig is compared with "
+                        "(100 = their maximum; default %(default)g)")
+    g.add_argument("--kmer-check-margin", type=float, default=composition.MARGIN,
+                   help="with --kmer-check: block when the contig's distance is above this multiple of that "
+                        "percentile (default %(default)g)")
     g.add_argument("--kmer-check-scope", choices=["placements", "inclusions"], default="placements",
                    help="with --kmer-check: check inclusions of unbinned contigs and moves of flagged contigs "
                         "(placements), or inclusions only")
@@ -333,7 +340,8 @@ def main(argv=None):
                 temperature_law=a.temperature_law, evidence_temperature=a.evidence_temperature, relatives=a.relatives,
                 temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, kmer_check=a.kmer_check,
                 kmer_check_exempt=a.kmer_check_exempt, kmer_check_scope=a.kmer_check_scope,
-                kmer_check_max_window=a.kmer_check_max_window)
+                kmer_check_max_window=a.kmer_check_max_window, kmer_check_percentile=a.kmer_check_percentile,
+                kmer_check_margin=a.kmer_check_margin)
         except InputError as e:
             # a problem with the inputs or options: the message says what; no traceback needed
             log(f"ERROR: {e}")
