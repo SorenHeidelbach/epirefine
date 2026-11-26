@@ -5,6 +5,33 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 
 ## Unreleased
 
+### Added
+- **K-mer composition check on placements, as an option (`--kmer-check`, off by default).** Asked for by the user
+  (2026-11-26): methylation alone cannot tell apart genomes that share their motifs or carry none. A placement (the
+  inclusion of an unbinned contig or the move of a flagged one) is blocked when the contig's tetranucleotide
+  composition (136 canonical 4-mers, strands merged, Euclidean distance between frequency vectors) is further from
+  the bin's than the 99th percentile of 200 windows of the bin's own sequence of the contig's length, each compared
+  with the bin without it. Works the same for every bin (a single-contig bin gives windows along its contig).
+  Contigs of at least twice `--kmer-check-max-window` (50 kb) are cut into windows of that length and blocked when
+  the median of their distances is beyond the 99th percentile of the bin's windows. A bin that cannot hold 20
+  disjoint windows of the length used is compared through shorter windows; below 20 windows of 1 kb it is not
+  assessable and blocks nothing. One random generator per (contig, bin) from the run seed: identical results for
+  any number of workers. `--kmer-check-exempt FILE` lists contigs that skip the check (for example geNomad's
+  plasmids and viruses); `--kmer-check-scope inclusions` checks inclusions only. Outputs, only with the option:
+  status `kmer_mismatch` (an unbinned contig whose inclusion was blocked; a flagged contig whose move was blocked
+  stays `contaminant`), `include_contigs.tsv` label `dropped_kmer_mismatch`, `contig_decisions.tsv` columns
+  `kmer_check`, `kmer_bin`, `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_contig_windows`,
+  `kmer_distance_ratio`, and `kmer_check_result` in `params.json`. Without the option the outputs are byte-identical
+  to those before (30 of 30 realistic development communities).
+- Measured effect of `--kmer-check` (development data, 30 realistic development communities, reporting set >= 10x
+  and >= 5 kb, exemption list = geNomad plasmid and virus contigs): default model, wrong placements 13 -> 3 and right
+  placements 913 -> 902 (1.2% lost; placement precision 98.6% -> 99.7%, put-back recall 83.2% -> 81.9%); with
+  `--unknown-prior bins`, wrong placements 434 -> 124 and right 1009 -> 998 (precision 69.9% -> 88.9%). Flags
+  unchanged. Cost: 12-17 s in all for 30 communities, memory unchanged. On six real samples with Hi-C (previously
+  run; exploratory) it blocked 49 of 407 placements, and Hi-C agreed with all 31 of them that it could judge: the
+  check blocks right placements in real bins much more often than on the development communities. Off by default
+  for that reason. Design and simulations: design note `kmer_inclusion_check_2026-11-26.md` in the dev log.
+
 ### Changed
 - **Breaking (behaviour): calls only for contigs of at least 10x and 5 kb by default** (user decision of
   2026-11-26: the tool evaluates the contigs the benchmarks report on). `--min-contig-coverage` is now 10 (was 5) and
