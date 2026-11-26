@@ -14,16 +14,26 @@ the same length are. It needs no model of how composition varies, and it does no
      gives windows along that contig). For each window, the Euclidean distance between its frequency vector and
      the frequency vector of B with the window's counts taken out (the window is compared with the rest of its bin,
      as c is compared with a bin it is not part of).
-  3. c's distance to B's whole profile, the same way. When W < L (below), c is cut into floor(L / W)
-     non-overlapping windows of length W, centred on c, and its distance is the median of theirs.
-  4. Blocked when c's distance exceeds the `percentile`-th percentile of the reference distances. By construction a
-     piece of B's own genome is blocked in about (100 - percentile)% of checks.
+  3. Contig c, by its length:
+     * one window (L < 2 W): c's distance to B's whole profile (when W < L, that of c's centred window of length
+       W). A piece of B's own genome exceeds the `percentile`-th percentile of the reference distances in about
+       (100 - percentile)% of checks by construction.
+     * several windows (L >= 2 W): c is cut into k = floor(L / W) disjoint windows of length W (the tiling centred
+       on c), each compared with B's whole profile; the statistic is their median.
+  4. Blocked when c's statistic exceeds the `percentile`-th percentile of the reference distances (single windows
+     of length W). For k >= 2 this blocks only when more than half of c's windows lie beyond that percentile, so
+     the false-block rate on B's own sequence stays at or below the one-window rate for any length. A null made
+     of medians of k of B's windows would give more power, but its 99th percentile needs many independent
+     stretches of k W in B: a genome of 5 Mb holds 25 of 200 kb, and pieces of 200 kb of the bin's own genome
+     were then blocked in 3-6% of checks (adjacent or scattered windows; development isolates, design note
+     kmer_inclusion_check_2026-11-26), against 0.0-0.4% with this rule.
 
-Window length. W = L when B can hold at least `min_windows` disjoint windows of length L inside its contigs
-(sum over contigs of floor(length / L)). Otherwise W is the largest length for which it can (so the reference
-distances come from at least `min_windows` independent stretches of sequence, never from one stretch seen many
-times); a bin that cannot hold `min_windows` disjoint windows of `min_window_length` bp is not assessable and
-blocks nothing.
+Window length W: the target is min(L, max_window) (user, 2026-11-26: above a length cap, sample windows from
+both the contig and the bin). W = the target when B can hold at least `min_windows` disjoint windows of that
+length inside its contigs (sum over contigs of floor(length / W)); otherwise the largest length for which it can (so
+the reference distances come from at least `min_windows` independent stretches of sequence, never from one stretch
+seen many times). A bin that cannot hold `min_windows` disjoint windows of `min_window_length` bp is not
+assessable and blocks nothing.
 
 Euclidean distance between frequency vectors: frequency vectors of equal-length windows have comparable sampling
 noise, and the reference windows have the same length as what they are compared with, so no noise model is needed;
@@ -46,6 +56,9 @@ N_WINDOWS, PERCENTILE = 200, 99.0
 # 9-14% of checks, with 20 in 3-7%, with a whole genome in 1-3% (development isolates, design note of 2026-11-26)
 MIN_WINDOWS = 20
 MIN_WINDOW_LENGTH = 1000
+# longest window: own-window distances fall with length up to about 100-200 kb and then level off (regional
+# variation); a genome of 5 Mb holds 100 disjoint windows of 50 kb, enough for a 99th percentile (design note)
+MAX_WINDOW = 50_000
 
 
 def _canonical_table() -> np.ndarray:
@@ -117,13 +130,16 @@ def pair_rng(seed: int, contig: str, bin_name: str) -> np.random.Generator:
 
 def check_one(contig_ix: np.ndarray, contig_length: int, bin_ix: list[np.ndarray], bin_total: np.ndarray,
               rng: np.random.Generator, n_windows: int = N_WINDOWS, percentile: float = PERCENTILE,
-              min_windows: int = MIN_WINDOWS, min_window_length: int = MIN_WINDOW_LENGTH) -> dict:
+              min_windows: int = MIN_WINDOWS, min_window_length: int = MIN_WINDOW_LENGTH,
+              max_window: int = MAX_WINDOW) -> dict:
     """One check of a contig (tetra_index contig_ix) against a bin (tetra_index of each of its contigs, bin_ix, and
-    its total counts bin_total). Returns status, percentile (share of the reference distances below c's, in %),
-    the number of reference windows, the window length, c's distance and the threshold distance."""
+    its total counts bin_total). Returns status, percentile (share of the reference distances below c's statistic, in %),
+    the number of reference windows, the window length, the number of the contig's windows (1 = one point), c's
+    statistic and the threshold."""
     lengths = np.array([len(x) + 3 for x in bin_ix], np.int64)
-    W = window_length(contig_length, lengths, min_windows, min_window_length)
-    res = {"status": NOT_ASSESSABLE, "percentile": np.nan, "windows": 0, "window_length": W,
+    L = int(contig_length)
+    W = window_length(min(L, int(max_window)), lengths, min_windows, min_window_length)
+    res = {"status": NOT_ASSESSABLE, "percentile": np.nan, "windows": 0, "window_length": W, "contig_windows": 0,
            "distance": np.nan, "threshold": np.nan}
     if W == 0:
         return res
@@ -137,24 +153,27 @@ def check_one(contig_ix: np.ndarray, contig_length: int, bin_ix: list[np.ndarray
     rest = bin_total[None, :] - win
     ref = np.sqrt(((_freq(win) - _freq(rest)) ** 2).sum(1))
     prof = _freq(bin_total)
-    L = int(contig_length)
-    if W >= L:
-        d = float(np.sqrt(((_freq(np.bincount(contig_ix, minlength=N_CANON + 1)[:N_CANON]) - prof) ** 2).sum()))
+    k = L // W
+    if k < 2:
+        # one window: the whole contig (W = L) or its centred window of length W
+        o = (L - W) // 2
+        d = float(np.sqrt(((_freq(window_counts(contig_ix, o, W)) - prof) ** 2).sum()))
+        k = 1
     else:
-        k = L // W
+        # several windows: the median of the distances of c's k disjoint windows
         o = (L - k * W) // 2
         cw = np.stack([window_counts(contig_ix, o + j * W, W) for j in range(k)])
         d = float(np.median(np.sqrt(((_freq(cw) - prof[None, :]) ** 2).sum(1))))
     thr = float(np.percentile(ref, percentile))
     res.update(status=BLOCKED if d > thr else PASSED, percentile=100.0 * float((ref < d).mean()), windows=n_windows,
-               distance=d, threshold=thr)
+               contig_windows=k, distance=d, threshold=thr)
     return res
 
 
 def composition_check(asm, candidates: list[tuple[int, int]], members: dict[int, list[int]], names: list[str],
                       bin_names: list[str], seed: int, n_windows: int = N_WINDOWS, percentile: float = PERCENTILE,
                       min_windows: int = MIN_WINDOWS, min_window_length: int = MIN_WINDOW_LENGTH,
-                      threads: int = 1) -> list[dict]:
+                      max_window: int = MAX_WINDOW, threads: int = 1) -> list[dict]:
     """check_one for every (contig id, bin) candidate; members: bin -> contig ids of its sequence. names: contig
     names by id (asm.names). One bin at a time (its tetranucleotide indices held only while its candidates are
     checked); bins on threads (numpy releases the GIL). The result does not depend on threads."""
@@ -173,11 +192,12 @@ def composition_check(asm, candidates: list[tuple[int, int]], members: dict[int,
             c = candidates[i][0]
             if not bin_ix:
                 out[i] = {"status": NOT_ASSESSABLE, "percentile": np.nan, "windows": 0, "window_length": 0,
-                          "distance": np.nan, "threshold": np.nan}
+                          "contig_windows": 0, "distance": np.nan, "threshold": np.nan}
                 continue
             out[i] = check_one(tetra_index(np.asarray(asm.seq(c))), int(asm.lengths[c]), bin_ix, total,
                                pair_rng(seed, names[c], bin_names[b]), n_windows=n_windows, percentile=percentile,
-                               min_windows=min_windows, min_window_length=min_window_length)
+                               min_windows=min_windows, min_window_length=min_window_length,
+                               max_window=max_window)
 
     items = sorted(by_bin.items())
     if threads <= 1:

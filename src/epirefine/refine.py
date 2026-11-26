@@ -407,6 +407,6 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         table = table.with_columns(
             pl.Series("kmer_check", list(kmer["status"]), pl.Utf8), pl.Series("kmer_bin", list(kmer["bin"]), pl.Utf8),
             pl.Series("kmer_percentile", kmer["percentile"]), pl.Series("kmer_windows", kmer["windows"]),
-            pl.Series("kmer_window_length", kmer["window_length"]),
+            pl.Series("kmer_window_length", kmer["window_length"]), pl.Series("kmer_contig_windows", kmer["contig_windows"]),
             pl.Series("kmer_distance_ratio", kmer["distance_ratio"]))
     table.write_csv(out / "contig_decisions.tsv", separator="\t", float_precision=4)

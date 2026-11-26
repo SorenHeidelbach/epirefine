@@ -66,7 +66,11 @@ def test_single_contig_bin_gives_windows_along_its_contig():
     # a contig longer than the bin's 20 disjoint windows allow: shorter windows, cut from both
     r = C.check_one(C.tetra_index(rng.integers(0, 4, 100_000).astype(np.uint8)), 100_000, ix, total,
                     np.random.default_rng(2))
-    assert r["window_length"] == 15_000 and r["windows"] == 200
+    assert r["window_length"] == 15_000 and r["windows"] == 200 and r["contig_windows"] == 6
+    # one point: a contig shorter than twice the window it is compared through (its centred window)
+    r = C.check_one(C.tetra_index(rng.integers(0, 4, 25_000).astype(np.uint8)), 25_000, ix, total,
+                    np.random.default_rng(2))
+    assert r["window_length"] == 15_000 and r["contig_windows"] == 1
 
 
 def test_bin_too_small_is_not_assessable():
@@ -88,11 +92,13 @@ def test_foreign_is_blocked_and_own_pieces_about_one_percent(genomes):
     ix, total = _bin(bin_seq, 60_000)
     rng = np.random.default_rng(5)
     rates = {}
-    for L, n in ((5000, 300), (20_000, 150), (50_000, 60)):
+    for L, n in ((5000, 300), (20_000, 150), (50_000, 60), (200_000, 60)):
         own_b = for_b = 0
         for _ in range(n):
             a = int(rng.integers(0, len(held) - L))
-            own_b += C.check_one(C.tetra_index(held[a:a + L]), L, ix, total, rng)["status"] == C.BLOCKED
+            r = C.check_one(C.tetra_index(held[a:a + L]), L, ix, total, rng)
+            assert r["contig_windows"] == (4 if L == 200_000 else 1) and r["window_length"] == min(L, C.MAX_WINDOW)
+            own_b += r["status"] == C.BLOCKED
             a = int(rng.integers(0, len(foreign) - L))
             for_b += C.check_one(C.tetra_index(foreign[a:a + L]), L, ix, total, rng)["status"] == C.BLOCKED
         rates[L] = (100 * own_b / n, 100 * for_b / n)
@@ -100,6 +106,23 @@ def test_foreign_is_blocked_and_own_pieces_about_one_percent(genomes):
     for L, (o, f) in rates.items():
         assert o <= 4.0, (L, o)
         assert f >= 90.0, (L, f)
+
+
+def test_long_contig_two_samples(genomes):
+    """A contig of 400 kb into a single-contig bin of 1.2 Mb: windows of the cap (50 kb) from both; the bin holds
+    24 of them, so the window keeps the cap; the median of the contig's 8 window distances is compared with the
+    99th percentile of 200 of the bin's windows."""
+    own, foreign = genomes
+    ix, total = _bin(own[:1_200_000], 1_200_000)
+    held = own[1_200_000:]
+    r = C.check_one(C.tetra_index(held), len(held), ix, total, np.random.default_rng(0))
+    assert (r["window_length"], r["contig_windows"], r["windows"]) == (50_000, 8, 200)
+    assert r["status"] == C.PASSED
+    f = C.check_one(C.tetra_index(foreign), len(foreign), ix, total, np.random.default_rng(0))
+    assert f["status"] == C.BLOCKED and f["percentile"] == 100.0
+    # a smaller cap: more, shorter windows
+    r = C.check_one(C.tetra_index(held), len(held), ix, total, np.random.default_rng(0), max_window=25_000)
+    assert (r["window_length"], r["contig_windows"]) == (25_000, 16)
 
 
 class _Asm:
@@ -164,7 +187,8 @@ def test_option_on_blocks_records_and_exempts(community, base_run, tmp_path, mon
                        kmer_check_exempt=str(ex))
     d = run.decisions
     assert run.table("contig_decisions.tsv").columns == base_run.table("contig_decisions.tsv").columns + [
-        "kmer_check", "kmer_bin", "kmer_percentile", "kmer_windows", "kmer_window_length", "kmer_distance_ratio"]
+        "kmer_check", "kmer_bin", "kmer_percentile", "kmer_windows", "kmer_window_length", "kmer_contig_windows",
+        "kmer_distance_ratio"]
     assert d[block]["status"] == "kmer_mismatch" and d[block]["new_bin"] == ""
     assert d[block]["kmer_check"] == "blocked" and d[block]["kmer_bin"] == base[block]["new_bin"]
     assert d[block]["kmer_windows"] == 200

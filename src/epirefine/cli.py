@@ -59,11 +59,16 @@ def build_parser() -> argparse.ArgumentParser:
                         "(1 = no redundancy check)")
     g.add_argument("--kmer-check", action="store_true",
                    help="block a placement when the contig's tetranucleotide composition is further from the bin's "
-                        "than that of 99%% of 200 pieces of the bin's own sequence of the contig's length (status "
+                        "than that of 99%% of 200 pieces of the bin's own sequence of the contig's length; a contig "
+                        "at least twice --kmer-check-max-window long is cut into windows of that length and the median "
+                        "of their distances is compared with the bin's windows of that length (status "
                         "kmer_mismatch; contig_decisions.tsv columns kmer_*); off by default")
     g.add_argument("--kmer-check-exempt", metavar="FILE",
                    help="with --kmer-check: contigs that skip the check, one name per line (e.g. plasmids and viruses, "
                         "whose composition differs from their host's; default: none)")
+    g.add_argument("--kmer-check-max-window", type=int, default=50_000,
+                   help="with --kmer-check: longest window (bp, default 50000); longer contigs are compared through "
+                        "windows of this length, taken from both the contig and the bin")
     g.add_argument("--kmer-check-scope", choices=["placements", "inclusions"], default="placements",
                    help="with --kmer-check: check inclusions of unbinned contigs and moves of flagged contigs "
                         "(placements), or inclusions only")
@@ -327,7 +332,8 @@ def main(argv=None):
                 unknown_prior_strength=a.unknown_prior_strength, unknown_share=a.unknown_share,
                 temperature_law=a.temperature_law, evidence_temperature=a.evidence_temperature, relatives=a.relatives,
                 temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, kmer_check=a.kmer_check,
-                kmer_check_exempt=a.kmer_check_exempt, kmer_check_scope=a.kmer_check_scope)
+                kmer_check_exempt=a.kmer_check_exempt, kmer_check_scope=a.kmer_check_scope,
+                kmer_check_max_window=a.kmer_check_max_window)
         except InputError as e:
             # a problem with the inputs or options: the message says what; no traceback needed
             log(f"ERROR: {e}")
