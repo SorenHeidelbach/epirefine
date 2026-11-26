@@ -118,7 +118,7 @@ contaminants from the binned contigs. Then:
 | **Moved** | flagged, and one other bin has P ≥ 0.9 |
 | **Included** | unbinned, and one bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin |
-| **No call** | coverage below 5 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-5x)), shorter than 1 kb, or too little methylation to tell bins apart (`no_methylation_evidence`) |
+| **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or too little methylation to tell bins apart (`no_methylation_evidence`) |
 
 The second condition for a flag keeps many small, consistent shifts (variation within one genome) from adding up to
 a flag: a different genome usually differs by a whole motif, methylated in one and not in the other. The stricter

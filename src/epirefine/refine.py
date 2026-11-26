@@ -81,12 +81,17 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
            methylome_difference: np.ndarray | None = None, min_difference: float = 0.4,
            decidable: np.ndarray | None = None, unmethylated_bins: np.ndarray | None = None,
            include_threshold_unmethylated: float = 0.95, Zu: np.ndarray | None = None,
-           eps_gated: bool = False, empty_bins: np.ndarray | None = None) -> Refinement:
+           eps_gated: bool = False, empty_bins: np.ndarray | None = None,
+           can_call: np.ndarray | None = None) -> Refinement:
     """given[i] = bin index of contig i, -1 if unbinned; testable[i] = binned and scored leave-one-out.
     With one bin only (H = 1) no binned contig is tested for contamination (eps is NaN); unbinned contigs are
     still tested for inclusion into it.
     decidable[i] = False: no decision about contig i at all (e.g. coverage too low): it is neither
     flagged nor included and doesn't enter the estimates of p_unknown and the contamination rate.
+    can_call[i] = False (with decidable[i] True): contig i enters those estimates but gets no call (the call gate,
+    --min-contig-coverage and --min-contig-length, is stricter than the estimate gate since 0.13: the estimates
+    keep learning from contigs of 5x and 1 kb while calls need 10x and 5 kb). Its P(foreign) is not reported (NaN).
+    None = every decidable contig may get a call.
 
     unmethylated_bins[h] = True for bins with no detected methylation: inclusion into them needs
     include_threshold_unmethylated. Such a bin is matched by any contig that shows no methylation at
@@ -113,6 +118,7 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
     Z = S / (T[:, None] if T.ndim == 1 else T)
     Zu = Su / T if Zu is None else np.asarray(Zu, float)
     dec = np.ones(N, bool) if decidable is None else np.asarray(decidable, bool)
+    call = dec if can_call is None else dec & np.asarray(can_call, bool)
     testable = testable & dec
     unb = (given < 0) & dec
     # p_u from the unbinned contigs: "some bin, uniformly" vs "an unbinned genome"
@@ -161,12 +167,14 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
     if H == 1:
         eps = np.nan  # not estimated (params.json: null)
     p_foreign[t] = r
+    p_foreign[~call] = np.nan  # in the estimate of eps, but no call: no P(foreign) reported
     contaminant = np.zeros(N, bool)
     contaminant[t] = r >= contamination_threshold
+    contaminant &= call
     if methylome_difference is not None:
         contaminant &= methylome_difference >= min_difference
 
-    candidate = unb | contaminant  # unb already excludes contigs without a decision
+    candidate = (unb & call) | contaminant  # only contigs that may get a call
     thr = np.full(N, include_threshold)
     if unmethylated_bins is not None:
         to_bin = best_alt < H

@@ -3,8 +3,9 @@
 All options of `epirefine run` (version 0.12.0), grouped by what they control, then `epirefine cache` and
 `epirefine rerun`. The defaults were chosen during development, on
 monoculture benchmarks with known truth and on one fecal sample with Hi-C (ZymoFecal). Several thresholds (the 0.4
-methylome difference, the 0.9 inclusion threshold, the 5x coverage cut-off) were set on that fecal sample, so its Hi-C
-agreement is not an independent check of them. Most users only set the inputs, `--out` and `--workers`.
+methylome difference, the 0.9 inclusion threshold, the 5x estimate gate) were set on that fecal sample, so its Hi-C
+agreement is not an independent check of them. The call gate (5 kb, 10x) is a user choice of 2026-11-26: calls only
+where the evaluations report them. Most users only set the inputs, `--out` and `--workers`.
 
 [Inputs and output](#inputs-and-output) · [Decisions](#decisions) · [What gets judged](#what-gets-judged) ·
 [Motifs](#motifs) · [Long contigs](#long-contigs) · [Model and calibration](#model-and-calibration) ·
@@ -38,8 +39,10 @@ agreement is not an independent check of them. Most users only set the inputs, `
 
 | Option | Default | What it does |
 |---|---|---|
-| `--min-contig-coverage` | 5 | Contigs whose coverage (the median of the valid calls per motif site, both strands summed at sites of palindromic motifs; see [outputs.md](outputs.md#coverage-and-5x)) is below this get no decision (status `low_coverage`). On a fecal development sample, Hi-C confirmed about a quarter of the flags below 5x (12 of 46). 0 judges all. |
-| `--min-contig-length` | 1000 | Shorter contigs get no decision (status `too_short`). 0 judges all. |
+| `--min-contig-coverage` | 10 | Call gate. Contigs whose coverage in this sample (the median of the valid calls per motif site, both strands summed at sites of palindromic motifs; see [outputs.md](outputs.md#coverage-and-the-two-gates)) is below this get no call (status `low_coverage`). Up to 0.12 the default was 5. On a fecal development sample, Hi-C confirmed about a quarter of the flags below 5x (12 of 46). 0 judges all. |
+| `--min-contig-length` | 5000 | Call gate. Shorter contigs get no call (status `too_short`). Up to 0.12 the default was 1000. 0 judges all. |
+| `--estimate-min-coverage` | 5 | Estimate gate. Which contigs the model learns from: the calibration pieces (cut from binned contigs at this coverage), the unbinned-genome prior, the unknown share, the contamination rate. Contigs between this and `--min-contig-coverage` are used by these estimates but get no call. Default: 5, or `--min-contig-coverage` if that is lower. |
+| `--estimate-min-length` | 1000 | Estimate gate for length (bp). Default: 1000, or `--min-contig-length` if that is lower. |
 | `--min-evidence` | 3.0 | Contigs whose expected methylation evidence (in nats) is below this get status `no_methylation_evidence`: they carry too little methylation to tell bins apart. |
 | `--min-cov` | 1 | Motif sites with fewer reads than this are ignored. |
 
@@ -171,4 +174,10 @@ Also judge contigs at low coverage (decisions there are much less reliable):
 
 ```bash
 epirefine run ... --out lowcov --min-contig-coverage 2
+```
+
+The contig gates of 0.12 (calls from 5x and 1 kb, the same contigs used by the estimates as today):
+
+```bash
+epirefine run ... --out gates012 --min-contig-coverage 5 --min-contig-length 1000
 ```

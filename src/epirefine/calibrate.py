@@ -899,6 +899,7 @@ class ContigScores:
     n_sites: np.ndarray
     Su: np.ndarray | None = None
     Su_eta_lam: tuple | None = None   # (eta, lam) Su was mixed with
+    can_call: np.ndarray | None = None  # [N] bool: may get a call (the call gate); None = every decidable contig
 
 
 @dataclass
@@ -1006,7 +1007,7 @@ def calibrate_decisions(ff: FragmentFit | None, contigs: ContigScores, rules: di
         l_bins = logsumexp(contigs.S[unb] / (Tu[:, None] if np.ndim(Tu) else Tu), axis=1) - np.log(contigs.S.shape[1])
         p_fixed = float(em_weight(l_bins, zu_of(Tu, unb), *prior)[0])
     ref = refine(contigs.S, Su1, contigs.given, contigs.testable, T, thr_c, thr_i, p_unknown=p_fixed,
-                 decidable=contigs.decidable, **rules)
+                 decidable=contigs.decidable, can_call=contigs.can_call, **rules)
     if law is not None:
         fit["temperature"] = float(np.median(T))
     res = CalibrationResult(fit=fit, T_contig=T, p_unknown=ref.p_unknown, p_unknown_t1=p_t1, refinement=ref, law=law,

@@ -50,8 +50,9 @@ It takes a few seconds on one core (about 5 s and 0.2 GB on a development server
 refinement: p_unknown=0.417, contamination rate=0.102; 6 of 42 testable binned contigs flagged, 6 of 13 unbinned included, 4 contaminants moved to another bin
 ```
 
-and `cut -f5 example_out/contig_decisions.tsv | sort | uniq -c` should count 35 `kept`, 6 `included`, 4 `moved`,
-2 `contaminant`, 5 `unbinned`, 1 each of `redundant`, `low_coverage`, `too_short` and `sole_contig_of_bin`. The
+and `cut -f5 example_out/contig_decisions.tsv | sort | uniq -c` should count 29 `kept`, 6 `included`, 4 `moved`,
+2 `contaminant`, 5 `unbinned`, 7 `too_short` (the contig below 1 kb and six binned 4 kb contigs: calls need 5 kb), and
+1 each of `redundant`, `low_coverage` and `sole_contig_of_bin`. The
 six flagged contigs are the six planted ones: four are moved back to their own genome's bin, and two stay out of
 every bin (the contig of the binless genome, and the misplaced copy, whose way back is closed because its sequence
 is already in the right bin). The six missing members are included, the unbinned copy is `redundant`, and the

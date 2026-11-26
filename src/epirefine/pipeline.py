@@ -253,6 +253,21 @@ def _batched_summary(grid, logp_fn, n, batch=2000):
     return [np.concatenate([p[i] for p in parts]) for i in range(4)]
 
 
+# The two contig gates (0.13; user ruling of 2026-11-26: calls only for contigs of at least 5 kb and 10x). Calls:
+# --min-contig-coverage, --min-contig-length. Estimates (what the model learns from): --estimate-min-coverage,
+# --estimate-min-length, by default the gate of 0.12 (5x, 1 kb), never above the call gate unless given.
+CALL_MIN_COVERAGE, CALL_MIN_LENGTH = 10.0, 5000
+ESTIMATE_MIN_COVERAGE, ESTIMATE_MIN_LENGTH = 5.0, 1000
+
+
+def estimate_gates(min_contig_coverage, min_contig_length, estimate_min_coverage=None, estimate_min_length=None):
+    """The estimate gate used: as given, else the gate of 0.12 (5x, 1 kb) or the call gate if that is lower (so that
+    `--min-contig-coverage 0` still judges, and learns from, every contig, as before)."""
+    cov = min(ESTIMATE_MIN_COVERAGE, min_contig_coverage) if estimate_min_coverage is None else estimate_min_coverage
+    length = min(ESTIMATE_MIN_LENGTH, min_contig_length) if estimate_min_length is None else estimate_min_length
+    return float(cov), int(length)
+
+
 SPILL_MIN_BYTES = 256 << 20  # tables from this size on are moved to a temporary file once only rows of them are read
 
 
@@ -400,7 +415,8 @@ def _kernels_scope(f):
 @_releases_cache_locks
 def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50_000, grid_size=64,
         p_unknown=None, contamination_threshold=0.5, include_threshold=0.9, min_methylome_difference=0.4,
-        max_redundancy=0.3, min_evidence=3.0, min_contig_coverage=5.0, min_contig_length=1000, motif_noise_filter=True, group_weights=True, include_threshold_unmethylated=0.95, regional_model=True, do_calibrate=True, frag_lengths=DEFAULT_LENGTHS, frags_per_bin=30, frag_budget=6000,
+        max_redundancy=0.3, min_evidence=3.0, min_contig_coverage=CALL_MIN_COVERAGE, min_contig_length=CALL_MIN_LENGTH,
+        estimate_min_coverage=None, estimate_min_length=None, motif_noise_filter=True, group_weights=True, include_threshold_unmethylated=0.95, regional_model=True, do_calibrate=True, frag_lengths=DEFAULT_LENGTHS, frags_per_bin=30, frag_budget=6000,
         tau=None, temperature=None, contam_eps=0.05, allow_sharpening=False, min_jaccard=0.9,
         variation="beta", group_sample_bp=50e6, workers=None, cache_dir=None, write_motif_fit=False, seed=1,
         shared_sites="sample", complement_pairs="sequence", strand_sites="sum", noise_max_off_share=1.0,
@@ -433,13 +449,23 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
 
     temp_dir: folder of the temporary files of the large tables (default: out); tables_in_memory: keep the contig
     tables in memory and the chunk tables' file in the page cache, as before 0.12 (about 6 GiB more memory on a
-    ZymoFecal-size sample). Neither changes a result."""
+    ZymoFecal-size sample). Neither changes a result.
+
+    Two gates (since 0.13). min_contig_coverage and min_contig_length (10x, 5 kb) decide which contigs may get a
+    call; the others get status low_coverage or too_short. estimate_min_coverage and estimate_min_length (None = the
+    smaller of 5x and min_contig_coverage, of 1 kb and min_contig_length) decide which contigs the estimates learn
+    from: the calibration pieces (binned contigs at the coverage gate), the unbinned-genome prior, the unknown share,
+    the contamination rate and the weights of the regional model. Up to 0.12 one gate (5x, 1 kb) did both; raising
+    the call gate alone leaves everything the model learns unchanged. A contig gets a call only when it passes both
+    gates. Coverage is the same measure in both: the contig's median reads per motif site in this sample."""
     args = dict(locals())  # first statement: the options as given
     runinfo.begin(args, _log)  # first log lines (version, command, inputs) and option ranges, before any work
     # the inputs are checked before anything is read or written: a missing file or a wrong table must not
     # cost the minutes (hours on a large sample) it takes to reach the place where it is used
     runinfo.check_inputs(args)
     provenance = runinfo.provenance(args)
+    est_cov, est_len = estimate_gates(min_contig_coverage, min_contig_length, estimate_min_coverage, estimate_min_length)
+    provenance.update(estimate_gate_used=[est_cov, est_len])
     relatives, unknown_share = resolve_unknown_model(relatives, unknown_share, do_calibrate=do_calibrate, log=_log)
     provenance.update(relatives=relatives, unknown_share=unknown_share)   # the values used (rerun repeats them)
     core = CoreOptions(unknown_share=unknown_share, temperature_law=temperature_law,
@@ -551,9 +577,10 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
 
     if not parts:
         raise runinfo.no_sites_error(pileup, pileup_first, lengths)
-    # contig coverage (median reads per motif site, all sites): contigs below min_contig_coverage get
-    # no decision at all (status low_coverage) and don't feed the calibration fragments. Against Hi-C
-    # on ZymoFecal, flags on contigs below 5x were confirmed for 12.5% (81% at >= 10x).
+    # contig coverage (median reads per motif site, all sites): contigs below the call gate (min_contig_coverage)
+    # get no call (status low_coverage); contigs below the estimate gate (est_cov) also don't feed the calibration
+    # fragments and the estimates. Against Hi-C on ZymoFecal, flags on contigs below 5x were confirmed for 12.5%
+    # (81% at >= 10x).
     # With --strand-sites auto some occurrences are stored as two single-strand sites (column half); their reads
     # are doubled here, so that the coverage of a contig does not depend on how many of its sites were cut.
     n_site = pl.col("n") * (1 + pl.col("half")) if "half" in pl.scan_parquet(parts).collect_schema().names() else pl.col("n")
@@ -618,11 +645,11 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         target_of[cid[c]] = i
     frags = None
     if do_calibrate:
-        hc_ok = [c for c in host_contigs if cov_of.get(cid[c], 0.0) >= min_contig_coverage]
-        _log(f"calibration fragments from {len(hc_ok)} of {len(host_contigs)} host contigs with >= {min_contig_coverage:g}x")
+        hc_ok = [c for c in host_contigs if cov_of.get(cid[c], 0.0) >= est_cov]
+        _log(f"calibration fragments from {len(hc_ok)} of {len(host_contigs)} host contigs with >= {est_cov:g}x")
         hc = pl.DataFrame({"contig": [cid[c] for c in hc_ok], "bin_idx": [bin_idx[cb[c]] for c in hc_ok],
                            "length": [lengths[c] for c in hc_ok]}, schema={"contig": pl.Int32, "bin_idx": pl.Int64, "length": pl.Int64})
-        runinfo.check_calibration_contigs([lengths[c] for c in hc_ok], len(host_contigs), min_contig_coverage, frag_lengths)
+        runinfo.check_calibration_contigs([lengths[c] for c in hc_ok], len(host_contigs), est_cov, frag_lengths)
         per_bin = fragments_per_bin(frag_budget, len(frag_lengths), H, frags_per_bin)
         frags = select_fragments(hc, frag_lengths, per_bin, calib_rng)
         _log(f"{frags.height} calibration fragments ({per_bin} per bin and length)")
@@ -783,9 +810,9 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
         # the unbinned-genome model draws each motif group's state at the frequency seen among the unbinned
-        # contigs that get a decision, not among the bins (model.unbinned_state_frequencies)
-        ub = np.array([c not in host_set and cov_of.get(cid[c], 0.0) >= min_contig_coverage
-                       and lengths[c] >= min_contig_length for c in targets])
+        # contigs that pass the estimate gate, not among the bins (model.unbinned_state_frequencies)
+        ub = np.array([c not in host_set and cov_of.get(cid[c], 0.0) >= est_cov
+                       and lengths[c] >= est_len for c in targets])
         off, on, q_bins = model.state_terms(sc)
         c_unb = unbinned_state_frequencies(off[ub], on[ub], q_bins, unknown_prior_strength)
         sc.Su_comm = np.logaddexp(np.log1p(-c_unb)[None] + off, np.log(c_unb)[None] + on).sum(1)
@@ -879,15 +906,22 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # confirmed for 81% of contigs at >= 10x, 36% at 5-9x and 12.5% below 5x (most sites there have
     # 1-2 reads); inclusions were right at every coverage, so they are not restricted
     coverage = np.array([cov_of.get(cid[c], 0.0) for c in targets])
-    low_cov = coverage < min_contig_coverage
+    L_arr = np.array([lengths[c] for c in targets], dtype=float)
+    # two gates (0.13): the estimate gate (est_low, est_short) chooses the contigs the estimates learn from (unknown
+    # share, contamination rate, regional weights), the call gate (low_cov, short) the contigs that may get a call. A
+    # contig gets a call only when it passes both, so the call gate used is the stricter of the two
+    est_low, est_short = coverage < est_cov, L_arr < est_len
+    low_cov = coverage < max(min_contig_coverage, est_cov)
     # contigs shorter than min_contig_length get no decision either (status too_short): a 1 kb contig
     # holds a handful of motif sites, too few to tell genomes apart
-    short = np.array([lengths[c] < min_contig_length for c in targets])
-    _log(f"length: {int(short.sum())} of {len(targets)} contigs shorter than {min_contig_length} bp: no decision (too_short)")
+    short = L_arr < max(min_contig_length, est_len)
+    _log(f"length: {int(short.sum())} of {len(targets)} contigs shorter than {max(min_contig_length, est_len)} bp: no call "
+         f"(too_short); {int(est_short.sum())} shorter than {est_len} bp left out of the estimates")
     testable = np.array([c in host_set and c not in sole_contig and n_sites[i] > 0 for i, c in enumerate(targets)])
     _log(f"coverage: {int((low_cov & (given >= 0)).sum())} of {int((given >= 0).sum())} binned and "
          f"{int((low_cov & (given < 0)).sum())} of {int((given < 0).sum())} unbinned contigs below "
-         f"{min_contig_coverage:g}x median site coverage: no decision (low_coverage)")
+         f"{max(min_contig_coverage, est_cov):g}x median site coverage: no call (low_coverage); "
+         f"{int(est_low.sum())} below {est_cov:g}x left out of the estimates")
     # effect size a contamination call needs (D20): over motif groups, the largest distance between
     # the bin's methylated fraction and the contig's 95% credible interval for its own. Short
     # contigs with a real difference have wide intervals that still clear the bin's level; long
@@ -911,8 +945,8 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # the one calibration function (calibrate.calibrate_decisions): at the default core options of 0.11 it is the
     # refine() call of 0.11 on the calibrated temperature and unknown model
     contigs = ContigScores(S=sc.S, Su_comm=sc.Su_comm, R={model.eta: sc.R} if model.eta else {}, given=given,
-                           testable=testable, decidable=~low_cov & ~short, n_sites=np.asarray(n_sites, float),
-                           Su=sc.Su, Su_eta_lam=(model.eta, model.lam))
+                           testable=testable, decidable=~est_low & ~est_short, n_sites=np.asarray(n_sites, float),
+                           Su=sc.Su, Su_eta_lam=(model.eta, model.lam), can_call=~low_cov & ~short)
     rules = dict(contamination_threshold=contamination_threshold, include_threshold=include_threshold,
                  methylome_difference=diff, min_difference=min_methylome_difference, p_unknown=p_unknown,
                  unmethylated_bins=unmeth_bins, include_threshold_unmethylated=include_threshold_unmethylated,
@@ -967,7 +1001,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         for k in order:
             by_contig.setdefault(int(chunk_contig[k]), []).append(int(k))
         tidx = {cid[c]: i for i, c in enumerate(targets)}
-        long_u = [u for u in by_contig if len(by_contig[u]) >= 2 and u in tidx and given[tidx[u]] >= 0 and not low_cov[tidx[u]]]
+        long_u = [u for u in by_contig if len(by_contig[u]) >= 2 and u in tidx and given[tidx[u]] >= 0 and not est_low[tidx[u]]]
         post, chunk_post, w_flag = (regional_pattern([llr_chunk[by_contig[u]] for u in long_u]) if long_u
                                     else (np.zeros((0, 3)), [], np.array([1.0, 0.0, 0.0])))
         reg_p = np.full((len(targets), 3), np.nan)
@@ -1026,7 +1060,6 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
              f"(partly the bin's, partly foreign along the contig)")
     # the share of a bin's judged sequence its flagged contigs hold (bin_evidence.tsv; reporting only: the option
     # --max-flagged-share, which withheld every flag of a bin above a share, was removed in 0.12)
-    L_arr = np.array([lengths[c] for c in targets], dtype=float)
     judged = testable & ~low_cov & ~short
     flagged_share = flagged_share_per_bin(given, ref.contaminant, judged, L_arr, H)
     merged_bins = np.zeros(H, bool)   # (the warning merged_bin_suspected_flags_not_applied is never raised since 0.12)
