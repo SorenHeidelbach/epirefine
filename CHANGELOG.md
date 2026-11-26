@@ -6,6 +6,21 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 ## Unreleased
 
 ### Changed
+- **Breaking (behaviour): calls only for contigs of at least 10x and 5 kb by default** (user decision of
+  2026-11-26: the tool evaluates the contigs the benchmarks report on). `--min-contig-coverage` is now 10 (was 5) and
+  `--min-contig-length` 5000 (was 1000); contigs below get no call (`low_coverage`, `too_short`) and stay where the
+  binner put them. Fewer contigs get a call: on the 30 realistic development communities 3,261 of 17,877 judged
+  contigs (287.8 Mb) lose their call, among them 116 flags (80 contaminant, 36 moved) and 75 inclusions; the contigs
+  judged fall from 87.4% to 71.4% (95.1% -> 82.8% of the sequence). Coverage is the contig's own coverage in the
+  sample run (median valid calls per motif site), as before.
+- New `--estimate-min-coverage` and `--estimate-min-length` (default 5 and 1000, or the call gate if lower): which
+  contigs the model learns from (calibration pieces, unbinned-genome prior, unknown share, contamination rate,
+  regional weights). Up to now one gate did both; the split keeps every estimate unchanged when the call gate is
+  raised: on the 30 realistic development communities the unknown share, contamination rate, temperature, tau, the
+  unbinned-genome prior and the calibration tables are identical to the run with the old gates, and every contig of
+  at least 10x and 5 kb gets the same call. `--min-contig-coverage 5 --min-contig-length 1000` reproduces the old
+  behaviour byte for byte. `params.json` records `estimate_min_coverage`, `estimate_min_length` and
+  `estimate_gate_used`; `p_contaminant` is empty for contigs without a call.
 - **Method: a genome without a bin carries the motifs as often as the unbinned contigs do (`--unknown-prior unbinned`
   is the new default).** Up to 0.12.0 "a genome without a bin" was a random draw at the motif rates of the bins. Its
   own motifs are mostly not in the motif table (Nanomotif sees only the bins), so its contigs look unmethylated at the
