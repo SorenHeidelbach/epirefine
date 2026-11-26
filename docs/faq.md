@@ -139,7 +139,8 @@ unchanged. Things to keep in mind:
 ## Known limitations
 
 - **Unbinned genomes with a bin's methylation are placed into that bin.** Since 0.12 EpiRefine models a genome
-  without a bin as a random draw from the community, on every run. Contigs from an unbinned genome that has the
+  without a bin as a random draw from the community (motif rates from the unbinned contigs since the version after
+  0.12.0), on every run. Contigs from an unbinned genome that has the
   same, or nearly the same, methylation as a binned genome (a strain or a close sister that methylates the same
   motifs) look like members of that bin, and are placed into it. Methylation alone cannot tell the two apart. On
   simulated development sets built this way ("look-alikes"), 112 contigs of unbinned genomes went into a sister

@@ -293,7 +293,7 @@ Two tables of the main process are large and read only in row batches late in th
   - *Where the whole table is still read.* `FittedModel.score` reads in row batches only when the kept rows are
     a list (the default) and the table has more than 8,192 rows, and either the row form is used or the compiled
     kernels (`score_sums`) are in use. Otherwise it reads the file whole into memory, as the in-memory table was
-    before: with `--unknown-prior unbinned`, and on the numpy code (pure wheel or `EPIREFINE_RS=0`) on samples with
+    before: with `--unknown-prior unbinned` (the default since the version after 0.12.0, which reads every contig's row), and on the numpy code (pure wheel or `EPIREFINE_RS=0`) on samples with
     about 19 bins or fewer. On these paths the scoring peak is that of the in-memory table; the unit-table and calibration peaks
     are still lower.
 - **Host chunk tables** (`L_chunks`, 5.1 GiB on ZymoFecal). After the final fit only rows of a few mixed contigs

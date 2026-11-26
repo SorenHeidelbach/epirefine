@@ -42,6 +42,13 @@ def sisters_run(sisters, tmp_path_factory) -> Run:
 
 
 @pytest.fixture(scope="session")
+def sisters_bins_run(sisters, sisters_run, tmp_path_factory) -> Run:
+    """The sister community with --unknown-prior bins (option E as released in 0.12.0), from sisters_run's cache."""
+    out = copy_cache(sisters_run, tmp_path_factory.mktemp("sisters_bins") / "out")
+    return run_pipeline(**sisters.args(out), cache_dir=str(out / "cache"), unknown_prior="bins")
+
+
+@pytest.fixture(scope="session")
 def sisters_switch_run(sisters, sisters_run, tmp_path_factory) -> Run:
     """The sister community with the deprecated --relatives switch (the path of 0.11.1), from sisters_run's cache."""
     out = copy_cache(sisters_run, tmp_path_factory.mktemp("sisters_switch") / "out")
