@@ -128,7 +128,7 @@ Start with **`epirefine_out/contig_decisions.tsv`**, one row per contig. The col
 | `given_bin`, `new_bin` | the bin before and after refinement (empty = unbinned) |
 | `p_contaminant` | for a binned contig: probability that it does not belong to its bin |
 | `best_alternative`, `p_best_alternative` | the most likely other home and its probability (`unknown` = a genome without a bin) |
-| `coverage` | median reads per motif site; below 5 no decision is made |
+| `coverage` | median reads per motif site; below 10 no call is made |
 
 | Status | Meaning | In the refined bins? |
 |---|---|---|

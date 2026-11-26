@@ -61,14 +61,17 @@ Unbinned contigs are still tested for inclusion into the bin.
 ### Why did so many contigs get no decision?
 
 EpiRefine declines rather than guesses. A contig gets no decision (`low_coverage`, `too_short` or
-`no_methylation_evidence`) when it has fewer than 5 reads per motif site, is shorter than 1 kb, or carries too few
-informative motif sites to tell bins apart. On a complex fecal sample (ZymoFecal, a development sample, version 0.8.0) that was
-76% of the contigs and 31% of the assembled sequence, mostly short, low-coverage contigs. Binned contigs without a
+`no_methylation_evidence`) when it has fewer than 10 reads per motif site, is shorter than 5 kb, or carries too few
+informative motif sites to tell bins apart. The 10x and 5 kb limits are the defaults since 0.13 (5x and 1 kb before):
+calls are made only where the benchmarks report them. On a complex fecal sample (ZymoFecal, a development sample)
+the 10x and 5 kb limits leave 13% of the contigs and 48% of the assembled sequence to be judged (25% and 69% at
+5x and 1 kb). The contigs between the two sets get no call but still inform the estimates (the share of contigs
+from genomes without a bin, the contamination rate, the calibration). Binned contigs without a
 decision stay in their bin: a no call never changes a bin. On samples with an unbinned genome that shares a bin's methylation, the share of
 `no_methylation_evidence` can be much larger (see [known limitations](#known-limitations)).
 
-You can lower `--min-contig-coverage`, `--min-contig-length` or `--min-evidence`, but decisions there are much less
-reliable: on that sample, Hi-C confirmed about a quarter of the flags below 5x coverage (12 of 46, 26%, 95% interval
+You can lower `--min-contig-coverage`, `--min-contig-length` or `--min-evidence` (`--min-contig-coverage 5
+--min-contig-length 1000` gives the gates of 0.12), but decisions there are less reliable: on that sample, Hi-C confirmed about a quarter of the flags below 5x coverage (12 of 46, 26%, 95% interval
 16-40%, under the current Hi-C reference; 4 of 41 under an earlier one), and most flags there have no Hi-C verdict.
 
 ### Why was nothing included?
@@ -88,7 +91,7 @@ An unbinned contig is included only when one bin has probability ≥ 0.9. That f
 
 Most are short and at low coverage, so they get no decision: on a fecal development sample (ZymoFecal) half of the
 unbinned plasmids and 63% of the unbinned viruses were below 5x, and only 5 of 116 binned plasmids and 3 of 67 binned
-viruses got a decision. Most elements with enough coverage share their host's methylation, but some do not:
+viruses got a decision at the gates of 0.12 (5x, 1 kb); the gates of 0.13 (10x, 5 kb) leave out more of them. Most elements with enough coverage share their host's methylation, but some do not:
 high-copy plasmids can be partly unmethylated at a motif their host methylates, and phages can bring their own
 methyltransferases (on that sample a 190 kb phage carrying three methyltransferase genes had four motifs its host
 lacks). An unbinned element like that is left unbinned rather than placed with its host. A binned one can be flagged
@@ -125,7 +128,7 @@ interval 53-98%) and 23 of 24 inclusions (96%, 80-99%) that Hi-C could check at 
 Nanomotif 1.3.0 table and version 0.11.1 it is 7 of 8 flags and 24 of 26 inclusions. Hi-C could check only these 8 of
 the 139 flagged contigs and 24 of the 485 inclusions of the 0.8.0 run, the flag figure moves between 67% and 88% with the version of
 the Hi-C reference (the inclusion figure stays at 92-100%), and the same sample was used to choose several defaults (the 0.4 methylome difference, the 0.9
-inclusion threshold, the 5x cut-off), so it is not an independent check. With 0.12.0 (Nanomotif 1.3.0 table, calibration seed 1) the
+inclusion threshold, the 5x gate), so it is not an independent check. With 0.12.0 (Nanomotif 1.3.0 table, calibration seed 1) the
 sample gets 147 flags and 589 inclusions (0.11.1: 147 and 503), and the share of them that Hi-C confirms is
 unchanged. Things to keep in mind:
 
@@ -283,7 +286,7 @@ standard error; the exit code is 2 for a problem with the inputs or options and 
   `a`, `m`, `h`, `21839`.
 - **"unknown mod_type"**: the motif table must use the modkit codes `a` (6mA), `m` (5mC), `21839` (4mC) or `h`
   (5hmC), as Nanomotif writes them; `mod_position` is 0-based.
-- **"no calibration fragments"**: no binned contig has both enough coverage (`--min-contig-coverage`, 5) and the
+- **"no calibration fragments"**: no binned contig has both enough coverage (`--estimate-min-coverage`, 5) and the
   length of the shortest calibration piece (`--frag-lengths`, 2 kb). Lower one of them, or run with
   `--no-calibrate`.
 - **"pileup rows of contig … are not contiguous"**: the rows of each contig must be together, as `modkit pileup`

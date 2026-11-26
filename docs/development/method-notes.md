@@ -158,14 +158,19 @@ fewest records in the sample (`--shared-sites sample`), and within the group to 
 Each read count therefore enters one site of one group, and a methyltransferase that methylates one motif is not
 seen again through an overlapping motif of another group.
 
-### 3.4 Coverage, length and "5x"
+### 3.4 Coverage, length and the two gates
 
 A contig's coverage $\text{cov}_u$ is the median of $n_i$ over all its sites (all groups, before the noise filter;
 0 without sites). Because $n_i$ sums both strands at two-strand sites, $\text{cov}_u$ counts valid calls per site,
 not read depth: at a read depth $D$ a palindromic site has $n \approx D$ and a single-strand site $n \approx D/2$ (fewer
-where modkit filtered calls), and the median mixes the two. "5x", the default `--min-contig-coverage`, means
-$\text{cov}_u \ge 5$ in this sense. With `--strand-sites auto`, sites stored as single strands are counted double
-here. Contigs below the coverage cut-off, or shorter than `--min-contig-length` (1,000 bp), get no call (§8.2).
+where modkit filtered calls), and the median mixes the two. "10x", the default `--min-contig-coverage`, means
+$\text{cov}_u \ge 10$ in this sense. With `--strand-sites auto`, sites stored as single strands are counted double
+here. Two gates use $\text{cov}_u$ and length (since 0.13; one gate of 5x and 1 kb did both up to 0.12). The **call
+gate** (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp): contigs below it get no call (§8.2). The
+**estimate gate** (`--estimate-min-coverage` 5, `--estimate-min-length` 1,000 bp; by default never above the call
+gate): contigs below it are left out of everything estimated from contigs (calibration pieces §7.1, $\hat p$ and
+$\hat\varepsilon$ §8.2, the unbinned-genome prior, the regional weights). Raising the call gate alone therefore
+changes no estimate. Bin profiles, the caller model and the noise filter never used either gate.
 
 ### 3.5 Noise filter and group weights
 
@@ -415,7 +420,7 @@ their bin is known.
 
 ### 7.1 Pieces
 
-From binned contigs with $\text{cov}_u \ge$ `--min-contig-coverage`, pieces of six lengths (`--frag-lengths`: 2, 5,
+From binned contigs with $\text{cov}_u \ge$ `--estimate-min-coverage` (5), pieces of six lengths (`--frag-lengths`: 2, 5,
 10, 20, 50 and 100 kb) are cut. Tiles of one length lie on a fixed grid along each contig and do not overlap. For
 each bin and length, up to $\max(1, \min(30, \operatorname{round}(6000 / (\ell H))))$ tiles are drawn without
 replacement ($\ell$ the number of lengths; `--frags-per-bin` 30, `--frag-budget` 6000; seeded by
@@ -631,10 +636,12 @@ decisions below use their own priors.
 
 ### 8.2 Decidable and testable contigs
 
-Calls are made only for **decidable** contigs: $\text{cov}_u \ge$ `--min-contig-coverage` (5, §3.4) and length at
-least `--min-contig-length` (1,000 bp). Others get no call (`low_coverage`, `too_short`) and do not enter $\hat p$ or
-$\hat\varepsilon$. A binned contig is **testable** when it is decidable, has at least one motif site and is not the
-sole contig of its bin.
+A contig is **decidable** when it passes the estimate gate: $\text{cov}_u \ge$ `--estimate-min-coverage` (5, §3.4)
+and length at least `--estimate-min-length` (1,000 bp). Only decidable contigs enter $\hat p$ and $\hat\varepsilon$.
+Calls are made only for decidable contigs that also pass the call gate: $\text{cov}_u \ge$ `--min-contig-coverage`
+(10) and length at least `--min-contig-length` (5,000 bp). Others get no call (`low_coverage`, `too_short`) and no
+reported P(foreign). A binned contig is **testable** when it is decidable, has at least one motif site and is not
+the sole contig of its bin.
 
 ### 8.3 Flags
 
@@ -926,7 +933,8 @@ The pipeline streams the pileup once into a site cache and never holds all motif
 | flag | `--contamination-threshold`, `--min-methylome-difference` | 0.5, 0.4 | chosen on development data |
 | inclusion | `--include-threshold`, `--include-threshold-unmethylated` | 0.9, 0.95 | chosen on development data |
 | redundancy | `--max-redundancy` | 0.3 | chosen on development data |
-| no call | `--min-evidence`, `--min-contig-coverage`, `--min-contig-length` | 3, 5, 1,000 bp | chosen on development data |
+| no call | `--min-evidence`, `--min-contig-coverage`, `--min-contig-length` | 3, 10, 5,000 bp | 3: chosen on development data; 10x and 5 kb: user choice (2026-11-26), the reporting gate of the benchmarks |
+| estimates | `--estimate-min-coverage`, `--estimate-min-length` | 5, 1,000 bp | the gate of 0.12, chosen on development data |
 | regional switch | — | 0.05 per chunk | fixed |
 | evidence $n$ cap | — | 500 | fixed |
 | guard | — | temperature at the grid cap (20) | fixed (§7.8) |
