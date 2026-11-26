@@ -211,3 +211,28 @@ def test_exempt_file_needs_the_check(community, tmp_path):
     ex.write_text("x\n")
     with pytest.raises(InputError, match="needs --kmer-check"):
         run_pipeline(**community.args(tmp_path / "out"), kmer_check_exempt=str(ex))
+
+
+def test_run_with_the_check_same_for_any_worker_count(community, base_run, tmp_path):
+    """The check's generators are per (contig, bin) from the run seed: 1 and 3 workers give the same files."""
+    runs = []
+    for w in (1, 3):
+        out = copy_cache(base_run, tmp_path / f"w{w}")
+        runs.append(run_pipeline(**community.args(out), cache_dir=str(out / "cache"), workers=w, kmer_check=True))
+    for f in ("contig_decisions.tsv", "include_contigs.tsv", "new_contig_bin.tsv", "bin_contamination.tsv"):
+        assert (runs[0].out / f).read_bytes() == (runs[1].out / f).read_bytes(), f
+    d = runs[0].table("contig_decisions.tsv")
+    assert (d["kmer_check"] != "").sum() >= 1
+
+
+def test_no_contig_of_the_bin_as_long_as_the_contig():
+    """Bin of eight 30 kb contigs, contig of 40 kb: no window of 40 kb fits; the window shrinks to the longest
+    length of which the bin holds 20 disjoint windows (10 kb: 3 per contig = 24), and the contig is judged by the
+    median of its 4 windows of that length."""
+    rng = np.random.default_rng(3)
+    ix, total = _bin(rng.integers(0, 4, 240_000).astype(np.uint8), 30_000)
+    r = C.check_one(C.tetra_index(rng.integers(0, 4, 40_000).astype(np.uint8)), 40_000, ix, total,
+                    np.random.default_rng(0))
+    assert (r["window_length"], r["contig_windows"], r["windows"]) == (10_000, 4, 200)
+    assert C.disjoint_windows(np.array([30_000] * 8), 10_000) >= C.MIN_WINDOWS > C.disjoint_windows(
+        np.array([30_000] * 8), 10_001)
