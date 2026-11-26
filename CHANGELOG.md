@@ -32,7 +32,10 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   window). The run logs how many exemption names are contigs of the assembly (`n_exempt_matched`) and warns at 0.
   Development simulations: own pieces blocked 0.07% (was 1.6%), foreign pieces of another order or phylum still
   blocked (Rhodococcus <- Parageobacillus 91-100%, Shewanella <- Comamonas 97-100% from 50 kb), relatives within a
-  class or family pass (Rhodopseudomonas <- Azospirillum 0-2%, E. coli <- S. bongori 0%).
+  class or family pass (Rhodopseudomonas <- Azospirillum 0-2%, E. coli <- S. bongori 0%). On the 30 realistic
+  development communities at margin 2: no right placement lost; wrong placements removed 0 of 13 (default model)
+  and 12 of 434 (`--unknown-prior bins`; genomes of another class or phylum); 127-138 placements not assessable
+  (mostly contigs of 50-100 kb). Six real samples with Hi-C (previously run; exploratory): 0 of 407 blocked.
 - Measured effect of `--kmer-check` at the first setting (margin 1, with window shortening) (development data, 30 realistic development communities, reporting set >= 10x
   and >= 5 kb, exemption list = geNomad plasmid and virus contigs): default model, wrong placements 13 -> 3 and right
   placements 913 -> 902 (1.2% lost; placement precision 98.6% -> 99.7%, put-back recall 83.2% -> 81.9%); with
