@@ -408,7 +408,10 @@ class _Worker:
         # "split" = every record its own site; "auto" = summed unless the strands can differ for a known reason:
         # the occurrence belongs to a complement pair (two motifs, possibly two enzymes), or its two records are
         # matched by different numbers of groups (one strand is also another motif's site, e.g. the A of ATCGATC
-        # that Dam methylates on one strand only)
+        # that Dam methylates on one strand only); "groups" = summed unless the two strands' bases are sites of
+        # different sets of motif groups (before the most-specific rule picks one group per base): then one site per
+        # strand. A palindrome or complement pair whose strands are matched by the same groups stays summed; the
+        # ATCGAT case of "auto" is split (its GATC strand is also a GATC site), a Type I complement pair is not.
         self.strand_sites = cfg.get("strand_sites", "sum")
         canon = self.matcher.canon
         paired = np.bincount(canon, minlength=len(self.motifs)) > 1
@@ -446,6 +449,11 @@ class _Worker:
         if self.strand_sites == "auto":
             df = df.with_columns(pl.Series("rec_site", rec_site), pl.Series("pair", self.pair[mi]),
                                  pl.col("group").n_unique().over("key").alias("n_groups"))
+        elif self.strand_sites == "groups":
+            # the set of groups whose motifs match each base, as text (sorted ids), compared within an occurrence below
+            df = df.with_columns(pl.Series("rec_site", rec_site))
+            gsets = (df.group_by("key").agg(pl.col("group").unique().sort().cast(pl.Utf8).str.join(",").alias("gset")))
+            df = df.join(gsets, on="key", how="left")
         # same rules as motifs.assign_sites: most specific group, then its most general motif
         df = (df.sort(["key", "gsize", "group", "rank", "motif"], descending=[False, False, False, True, False])
               .unique(subset="key", keep="first", maintain_order=True))
@@ -453,6 +461,11 @@ class _Worker:
             uneven = pl.col("n_groups").min().over("site") != pl.col("n_groups").max().over("site")
             # half: a single-strand site cut out of an occurrence that has a record on each strand
             df = (df.with_columns((pl.col("pair") | uneven).alias("cut"), (pl.len().over("site") > 1).alias("two"))
+                  .with_columns(pl.when("cut").then(pl.col("rec_site")).otherwise(pl.col("site")).alias("site"),
+                                (pl.col("cut") & pl.col("two")).alias("half")))
+        elif self.strand_sites == "groups":
+            cut = pl.col("gset").n_unique().over("site") > 1
+            df = (df.with_columns(cut.alias("cut"), (pl.len().over("site") > 1).alias("two"))
                   .with_columns(pl.when("cut").then(pl.col("rec_site")).otherwise(pl.col("site")).alias("site"),
                                 (pl.col("cut") & pl.col("two")).alias("half")))
         else:
@@ -492,8 +505,8 @@ class _Worker:
         cid = np.array(cids, np.int32)[(agg["site"].to_numpy() >> 50) & 0xFFF]
         out = pl.DataFrame({"contig": cid, "group": agg["group"], "pos": agg["pk"].to_numpy() & ((1 << 33) - 1),
                             "n": agg["n"], "k": agg["k"]}).cast(SITE_SCHEMA)
-        if self.strand_sites == "auto":
-            # one more column in this mode only: the site holds one strand of a two-strand occurrence, so that
+        if self.strand_sites in ("auto", "groups"):
+            # one more column in these modes only: the site holds one strand of a two-strand occurrence, so that
             # contig coverage (median reads per site) can still be counted per occurrence
             out = out.with_columns(agg["half"].cast(pl.Int8).alias("half"))
         return out

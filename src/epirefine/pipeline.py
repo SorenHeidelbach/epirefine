@@ -136,7 +136,7 @@ def _site_cache_key(assembly, pileup, motifs, group_of, motif_rank, group_rank, 
     if not same_pairs(motifs, complement_pairs):  # a rule that pairs this motif list as "sequence" does gives the same sites
         man.update(complement_pairs=complement_pairs)
     if strand_sites != "sum":
-        man.update(strand_sites=strand_sites + ("+half" if strand_sites == "auto" else ""))
+        man.update(strand_sites=strand_sites + ("+half" if strand_sites in ("auto", "groups") else ""))
     return man
 
 
@@ -547,8 +547,8 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     calib_rng = _calibration_rng(calibration_seed, len(relevant), _grouping_draws(lengths, relevant, group_sample_bp))
     sample = _decoded(asm_cached, sample_names) if asm_cached is not None else pio.fasta_subset(assembly, sample_names)
     del asm_cached
-    if strand_sites not in ("sum", "split", "auto"):
-        raise ValueError(f"strand_sites must be 'sum', 'split' or 'auto', not {strand_sites!r}")
+    if strand_sites not in ("sum", "split", "auto", "groups"):
+        raise ValueError(f"strand_sites must be 'sum', 'split', 'auto' or 'groups', not {strand_sites!r}")
     # a cache written with another numbering of the same groups is still valid: keep its labels.
     # Which group a position matched by several groups goes to: "sample" orders the groups by their record counts
     # in the sample (seed-dependent for motifs of similar frequency); "motif" by the motifs' expected frequency
@@ -599,7 +599,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # get no call (status low_coverage); contigs below the estimate gate (est_cov) also don't feed the calibration
     # fragments and the estimates. Against Hi-C on ZymoFecal, flags on contigs below 5x were confirmed for 12.5%
     # (81% at >= 10x).
-    # With --strand-sites auto some occurrences are stored as two single-strand sites (column half); their reads
+    # With --strand-sites auto or groups some occurrences are stored as two single-strand sites (column half); their reads
     # are doubled here, so that the coverage of a contig does not depend on how many of its sites were cut.
     n_site = pl.col("n") * (1 + pl.col("half")) if "half" in pl.scan_parquet(parts).collect_schema().names() else pl.col("n")
     cov_of = dict(pl.scan_parquet(parts).group_by("contig").agg(n_site.median()).collect().iter_rows())

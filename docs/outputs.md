@@ -126,8 +126,8 @@ a motif listed with its reverse complement, holds both strands, so its count is 
 summed; a site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
 calls per site: at a given read depth a palindromic site counts about twice what a one-strand site counts, and the
 median mixes the two kinds in the proportions the contig's motifs have. Valid calls exclude reads that modkit
-filtered or could not call at the site, so they are below the read depth. With `--strand-sites auto` the sites
-stored as single strands count double here, so the coverage does not depend on how the strands were split.
+filtered or could not call at the site, so they are below the read depth. With `--strand-sites auto` or `groups` the
+sites stored as single strands count double here, so the coverage does not depend on how the strands were split.
 
 ## Flag and inclusion files
 

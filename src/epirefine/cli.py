@@ -116,10 +116,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a motif and its reverse complement in the motif list: one two-strand site per occurrence, paired "
                         "by sequence (sequence), paired only when each has a single modified position (position), or "
                         "kept as two motifs with single-strand sites (separate)")
-    g.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum",
+    g.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="sum",
                    help="reads of the two strands at one occurrence of a palindrome or complement pair: summed into one "
-                        "site (sum), kept as one site per strand (split), or summed unless the strands can differ: "
-                        "complement pairs, and occurrences where one strand is also a site of another motif group (auto)")
+                        "site (sum), kept as one site per strand (split), summed unless the strands can differ: "
+                        "complement pairs, and occurrences where one strand is also a site of another motif group (auto), "
+                        "or summed unless the two strands' bases are sites of different motif groups (groups)")
     g.add_argument("--group-sample-mb", type=float, default=50,
                    help="Mb of sequence sampled to measure motif overlap for grouping")
 
@@ -263,7 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     ck.add_argument("--shared-sites", choices=["sample", "motif"], default="sample", help="--shared-sites of the run")
     ck.add_argument("--complement-pairs", choices=["sequence", "position", "separate"], default="sequence",
                     help="--complement-pairs of the run")
-    ck.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum", help="--strand-sites of the run")
+    ck.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="sum", help="--strand-sites of the run")
     return ap
 
 
