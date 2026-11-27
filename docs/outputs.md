@@ -93,7 +93,9 @@ on the first `=`. An empty cell means no warning, or nothing that could be measu
 composition from their host, and the contigs a binner leaves unbinned are often the unusual parts of a genome
 (islands, rRNA operons, mobile elements). The warnings block nothing and change no decision: the bins and statuses are
 those of a run with `--no-warnings`, which leaves the four columns out. On six real community samples with Hi-C
-(exploratory), placements that Hi-C could judge were confirmed by it about as often with a warning as without.
+(exploratory; 407 placements), 56 placements (14%) carried a warning; half of these were circular or classed as
+plasmid or virus by geNomad. Hi-C agreed with 30 of the 32 warned placements it could judge and with all 242
+unwarned ones; the two it disagreed with (both viruses by geNomad) carried GC and k-mer warnings.
 
 How each is measured:
 
