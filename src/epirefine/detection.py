@@ -168,8 +168,26 @@ def detection_table(params: dict[int, DetectionParams]) -> pl.DataFrame:
 # methylated in some bins and unmethylated in the rest
 
 
-def _fit_bb(n, k, w, mu_bounds, prior: tuple[float, float] | None = None, prior_sd: float = 2.0):
-    """MLE (or MAP with a normal prior on (logit mu, log kappa)) of one beta-binomial."""
+_LOG_KAPPA = (np.log(0.3), np.log(1e4))  # bounds of log kappa in every fit
+MU1_LOW = 0.6  # a methylated component with a lower mean overlaps a noisy unmethylated one
+
+
+def _note(info: dict | None, res, log_kappa: float) -> None:
+    """Fill `info` with what the optimiser reported for the best of the starts: converged (L-BFGS-B's own success
+    flag), its message, and whether the concentration ended at a bound. Nothing here changes the fitted values: a
+    fit that did not converge is used as it is (the best objective over the starts), and the caller only warns."""
+    if info is None:
+        return
+    # "at its bound": within 1% of it (a flat likelihood stops L-BFGS-B short of the bound itself)
+    info.update(converged=bool(res.success), message=str(res.message),
+                kappa_at_bound=bool(min(abs(log_kappa - b) for b in _LOG_KAPPA) < 0.01))
+
+
+def _fit_bb(n, k, w, mu_bounds, prior: tuple[float, float] | None = None, prior_sd: float = 2.0,
+            info: dict | None = None):
+    """MLE (or MAP with a normal prior on (logit mu, log kappa)) of one beta-binomial.
+
+    `info`, when given, receives the optimiser's report on the best start (see _note); the result is the same."""
     n, k, w = (np.asarray(x, float) for x in (n, k, w))
     lo, hi = mu_bounds
 
@@ -185,15 +203,16 @@ def _fit_bb(n, k, w, mu_bounds, prior: tuple[float, float] | None = None, prior_
     best = None
     for kap0 in (3.0, 30.0):
         t0 = np.array([logit((m - lo) / (hi - lo)), np.log(kap0)])
-        res = minimize(nll, t0, method="L-BFGS-B", bounds=[(-12, 12), (np.log(0.3), np.log(1e4))])
+        res = minimize(nll, t0, method="L-BFGS-B", bounds=[(-12, 12), _LOG_KAPPA])
         if best is None or res.fun < best.fun:
             best = res
+    _note(info, best, best.x[1])
     return unpack(best.x)
 
 
-def _fit_meth(n, k, w, mu0, kappa0, prior: tuple[float, float] | None = None):
+def _fit_meth(n, k, w, mu0, kappa0, prior: tuple[float, float] | None = None, info: dict | None = None):
     """Methylated component of sites from methylated bins: mixture with the fixed unmethylated
-    component (bins can be partly methylated). Returns mu1, kappa1, weight."""
+    component (bins can be partly methylated). Returns mu1, kappa1, weight. `info` as in _fit_bb."""
     n, k, w = (np.asarray(x, float) for x in (n, k, w))
     l0 = bb_logpmf(k, n, mu0, kappa0)
 
@@ -208,9 +227,10 @@ def _fit_meth(n, k, w, mu0, kappa0, prior: tuple[float, float] | None = None):
     best = None
     for mu_init in (0.8, 0.95):
         t0 = np.array([logit(2 * mu_init - 1), np.log(20.0), logit(0.9)])
-        res = minimize(nll, t0, method="L-BFGS-B", bounds=[(-12, 12), (np.log(0.3), np.log(1e4)), (-12, 12)])
+        res = minimize(nll, t0, method="L-BFGS-B", bounds=[(-12, 12), _LOG_KAPPA, (-12, 12)])
         if best is None or res.fun < best.fun:
             best = res
+    _note(info, best, best.x[1])
     return unpack(best.x)
 
 
@@ -219,20 +239,77 @@ def _theta(mu, kap, lo, hi):
 
 
 def _group_fit(args):
+    """One group's fit; also returns the methylated weight (NaN when borrowed) and the optimiser reports
+    ({"f0": info or None, "f1": info or None}, None for a component taken from the mod type)."""
     g, s0, s1, type_p0, type_p1 = args
+    notes = {"f0": None, "f1": None}
     if s0 is not None:
-        mu0, k0 = _fit_bb(*s0, (0.0, 0.5), prior=type_p0)
+        notes["f0"] = {}
+        mu0, k0 = _fit_bb(*s0, (0.0, 0.5), prior=type_p0, info=notes["f0"])
     else:
         mu0, k0 = 0.5 * expit(type_p0[0]), float(np.exp(type_p0[1]))
+    omega = float("nan")
     if s1 is not None:
-        mu1, k1, _ = _fit_meth(*s1, mu0, k0, prior=type_p1)
+        notes["f1"] = {}
+        mu1, k1, omega = _fit_meth(*s1, mu0, k0, prior=type_p1, info=notes["f1"])
     else:
         mu1, k1 = 0.5 + 0.5 * expit(type_p1[0]), float(np.exp(type_p1[1]))
-    return g, mu0, k0, mu1, k1
+    return g, mu0, k0, mu1, k1, float(omega), notes
+
+
+def fit_warnings(fits: list, type_fits: dict, meth_bins: dict, group_names: dict | None = None) -> list[str]:
+    """Warning lines for the caller fit (one per kind, naming every group it concerns); the fit is not changed.
+
+    fits: the rows of _group_fit; type_fits: mod type -> (mu1, {"f0": info, "f1": info}) of the mod-type fits;
+    meth_bins: group -> number of bins labelled methylated. Kinds: an optimiser that did not report convergence
+    (the best of its starts is used, as when it converges); a methylated component with a mean below MU1_LOW (it
+    overlaps a noisy unmethylated component, so methylated and unmethylated sites are hard to tell apart in that
+    group); a concentration at its bound (0.3 or 1e4); a methylated component that rests on one labelled bin (the
+    group's methylated level is that one genome's)."""
+    def name(g):
+        return f"{g} ({group_names[g]})" if group_names and g in group_names else str(g)
+
+    out = []
+    for mt, (mu1, notes) in sorted(type_fits.items()):
+        for comp, label in (("f0", "unmethylated"), ("f1", "methylated")):
+            i = notes.get(comp)
+            if i and not i["converged"]:
+                out.append(f"WARNING: caller fit: the {label} fit of modification type {mt} did not converge "
+                           f"({i['message']}); the best of its starting points is used, as when it converges")
+            if i and i["kappa_at_bound"]:
+                out.append(f"WARNING: caller fit: the {label} concentration of modification type {mt} is at its bound")
+        if notes.get("f1") and mu1 < MU1_LOW:
+            out.append(f"WARNING: caller fit: the methylated component of modification type {mt} has mean {mu1:.2f} "
+                       f"(< {MU1_LOW})")
+    conv, bound, low, single = [], [], [], []
+    for g, mu0, k0, mu1, k1, omega, notes in sorted(fits, key=lambda r: r[0]):
+        for comp, label in (("f0", "unmethylated"), ("f1", "methylated")):
+            i = notes.get(comp)
+            if i and not i["converged"]:
+                conv.append(f"{name(g)} {label}: {i['message']}")
+            if i and i["kappa_at_bound"]:
+                bound.append(f"{name(g)} {label} ({k0 if comp == 'f0' else k1:.3g})")
+        if notes.get("f1") and mu1 < MU1_LOW:
+            low.append(f"{name(g)} ({mu1:.2f})")
+        if meth_bins.get(g, 0) == 1:
+            single.append(name(g))
+    if conv:
+        out.append(f"WARNING: caller fit: the optimiser did not converge in {len(conv)} fits; the best of their starting "
+                   f"points is used, as when it converges: " + "; ".join(conv))
+    if low:
+        out.append(f"WARNING: caller fit: the methylated component's mean is below {MU1_LOW} in {len(low)} groups (it "
+                   f"overlaps the noisy unmethylated component): " + ", ".join(low))
+    if bound:
+        out.append(f"WARNING: caller fit: a concentration is at its bound (0.3 or 1e4, within 1%) in {len(bound)} fits: " + ", ".join(bound))
+    if single:
+        out.append(f"WARNING: caller fit: the methylated component rests on a single labelled bin in {len(single)} "
+                   f"groups: " + ", ".join(single))
+    return out
 
 
 def fit_detection_by_bin(counts: pl.DataFrame, group_modtype: dict[int, str], unmethylated_max: float = 0.2,
-                         methylated_min: float = 0.5, min_sites: int = 50, workers: int = 1) -> dict[int, DetectionParams]:
+                         methylated_min: float = 0.5, min_sites: int = 50, workers: int = 1, log=None,
+                         group_names: dict[int, str] | None = None) -> dict[int, DetectionParams]:
     """Caller model per motif group, fitted with the bins as labels.
 
     `counts`: columns group, bin, n, k, w (w = number of sites with that pattern in that bin).
@@ -244,6 +321,9 @@ def fit_detection_by_bin(counts: pl.DataFrame, group_modtype: dict[int, str], un
 
     Pooling all sites instead (fit_detection) fails when a motif is methylated in only a few of
     many bins: the methylated component then collapses to a broad junk component (mu1 = 0.5).
+
+    The fits are checked (fit_warnings) and each warning line goes to `log` (a callable; None: not reported);
+    `group_names` (group -> its motifs) names the groups in them. The returned values do not depend on either.
     """
     per_bin = counts.group_by("group", "bin").agg(
         (pl.col("k") * pl.col("w")).sum().alias("sk"), (pl.col("n") * pl.col("w")).sum().alias("sn"),
@@ -261,14 +341,24 @@ def fit_detection_by_bin(counts: pl.DataFrame, group_modtype: dict[int, str], un
         return df["n"].to_numpy(), df["k"].to_numpy(), df["w"].to_numpy()
 
     # mod-type fits (priors and fallbacks), on sites pooled over the type's groups
-    type_p0, type_p1 = {}, {}
+    type_p0, type_p1, type_fits = {}, {}, {}
     for mt in set(group_modtype.values()):
         t = agg.filter(pl.col("mt") == mt)
+        notes = {"f0": None, "f1": None}
         z = t.filter(pl.col("label") == 0).group_by("n", "k").agg(pl.col("w").sum())
-        mu0, k0 = _fit_bb(*arrays(z), (0.0, 0.5)) if z.height else (DEFAULT_PRIOR.mu0, DEFAULT_PRIOR.kappa0)
+        if z.height:
+            notes["f0"] = {}
+            mu0, k0 = _fit_bb(*arrays(z), (0.0, 0.5), info=notes["f0"])
+        else:
+            mu0, k0 = DEFAULT_PRIOR.mu0, DEFAULT_PRIOR.kappa0
         o = t.filter(pl.col("label") == 1).group_by("n", "k").agg(pl.col("w").sum())
-        mu1, k1, _ = _fit_meth(*arrays(o), mu0, k0) if o.height else (DEFAULT_PRIOR.mu1, DEFAULT_PRIOR.kappa1, 1.0)
+        if o.height:
+            notes["f1"] = {}
+            mu1, k1, _ = _fit_meth(*arrays(o), mu0, k0, info=notes["f1"])
+        else:
+            mu1, k1 = DEFAULT_PRIOR.mu1, DEFAULT_PRIOR.kappa1
         type_p0[mt], type_p1[mt] = _theta(mu0, k0, 0.0, 0.5), _theta(mu1, k1, 0.5, 1.0)
+        type_fits[mt] = (mu1, notes)
 
     # the rows of each (group, label) taken out in one pass (a filter of the whole table per group and label was
     # 1,420 scans on ZymoFecal)
@@ -282,5 +372,9 @@ def fit_detection_by_bin(counts: pl.DataFrame, group_modtype: dict[int, str], un
     n_sites = dict(counts.group_by("group").agg(pl.col("w").sum()).iter_rows())
     meth_frac = dict(lab.group_by("group").agg(
         (pl.col("w") * (pl.col("label") == 1)).sum() / pl.col("w").sum()).iter_rows())
+    meth_bins = dict(per_bin.filter(pl.col("label") == 1).group_by("group").agg(pl.len()).iter_rows())
+    if log is not None:
+        for line in fit_warnings(fits, type_fits, meth_bins, group_names):
+            log(line)
     return {g: DetectionParams(mu0, k0, mu1, k1, float(meth_frac.get(g, 0.0)), int(n_sites.get(g, 0)))
-            for g, mu0, k0, mu1, k1 in sorted(fits)}
+            for g, mu0, k0, mu1, k1, _, _ in sorted(fits, key=lambda r: r[0])}
