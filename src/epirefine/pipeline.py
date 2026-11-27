@@ -825,6 +825,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # (their Lp rows are the only ones the leave-one-out scores read: the rest is not kept, unless the unbinned
     # prior reads the unbinned contigs' rows)
     all_lp_rows = unknown_prior == "unbinned"
+    unknown_prof = None   # the unknown hypothesis of the expected evidence: None = the community draw (log_pi)
     sc = model.score(L_t, lp_rows=None if all_lp_rows else [i for i, c in enumerate(targets) if c in host_set])
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
@@ -836,6 +837,9 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         c_unb = unbinned_state_frequencies(off[ub], on[ub], q_bins, unknown_prior_strength)
         sc.Su_comm = np.logaddexp(np.log1p(-c_unb)[None] + off, np.log(c_unb)[None] + on).sum(1)
         sc.Su = unknown_score(sc.R, sc.Su_comm, model.eta, model.lam)
+        # the same unknown as a profile, for the expected evidence (E is measured against the unknown the
+        # posteriors use, not the community draw of the bins: contig-model review, 2026-11-27)
+        unknown_prof = model.unbinned_profile(c_unb)
         _write(pl.DataFrame({"group": np.arange(n_groups), "motifs": group_label, "methylated_among_bins": q_bins,
                              "methylated_among_unbinned": c_unb,
                              "unbinned_contigs_with_sites": (np.abs(on[ub] - off[ub]) > 1e-9).sum(0)}),
@@ -908,19 +912,27 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     best_bin = np.where(given >= 0, given, sc.S.argmax(1))
 
     def methylation_evidence(T_used, per_contig=False):
-        # the expected log BF is linear in 1 / T: per_contig computes it at T = 1 and divides by each contig's T
-        ev, _, cov_ = contig_evidence(parts, {cid[c]: i for i, c in enumerate(targets)}, best_bin, model, det,
-                                      grid, 1.0 if per_contig else float(np.median(np.atleast_1d(T_used))), min_cov,
-                                      group_weights=group_w if group_weights else None, drop_groups=drop, log=_log)
+        # the expected log BF is linear in 1 / T: per_contig computes it at T = 1 and divides by each contig's T.
+        # Against the unknown the posteriors use; for unbinned contigs also the reverse direction (the unknown over
+        # the best bin, had the sites come from the unknown genome): E at the best bin alone describes that bin,
+        # not the contig (contig-model review, 2026-11-27)
+        ev, _, cov_, ev_rev = contig_evidence(parts, {cid[c]: i for i, c in enumerate(targets)}, best_bin, model, det,
+                                              grid, 1.0 if per_contig else float(np.median(np.atleast_1d(T_used))),
+                                              min_cov, group_weights=group_w if group_weights else None,
+                                              drop_groups=drop, log=_log, unknown_prof=unknown_prof,
+                                              reverse=given < 0)
         if per_contig:
             ev = ev / np.asarray(T_used, float)
-        _log(f"methylation evidence: {int((np.nan_to_num(ev, nan=0.0) < min_evidence).sum())} of {len(targets)} "
-             f"contigs below {min_evidence:g} (expected log BF vs a community genome)")
-        return ev, cov_
+            ev_rev = ev_rev / np.asarray(T_used, float)
+        weak = ~(np.fmax(np.nan_to_num(ev, nan=0.0), np.nan_to_num(ev_rev, nan=0.0)) >= min_evidence)
+        _log(f"methylation evidence: {int(weak.sum())} of {len(targets)} contigs below {min_evidence:g} (expected "
+             f"log BF between the contig's bin (best bin if unbinned) and the {'unbinned' if unknown_prof is not None else 'community'}"
+             f" genome model, both directions for unbinned contigs)")
+        return ev, ev_rev
     # the core options that change the temperature fix it in the decision step below; the evidence follows it there
     core_late = do_calibrate and not core.decisions_default
     if not core_late:
-        evidence, coverage = methylation_evidence(temperature)
+        evidence, evidence_rev = methylation_evidence(temperature)
     # contamination calls only on contigs with enough coverage: against Hi-C on ZymoFecal, flags were
     # confirmed for 81% of contigs at >= 10x, 36% at 5-9x and 12.5% below 5x (most sites there have
     # 1-2 reads); inclusions were right at every coverage, so they are not restricted
@@ -1001,7 +1013,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     if core_late:
         # only the evidence: the coverage column stays the contig coverage computed above (all sites), as on the
         # 0.11 path (a3560c4 overwrote it with the evidence routine's own, NaN for a contig without motif sites)
-        evidence, _ = methylation_evidence(temperature, per_contig=core.evidence_temperature == "contig")
+        evidence, evidence_rev = methylation_evidence(temperature, per_contig=core.evidence_temperature == "contig")
     # long binned contigs: whole contig foreign, or partly the bin's and partly foreign along its length?
     # (chunk-level evidence from the robust host-profile fit; flags on mixed contigs are withdrawn and
     # their foreign segments reported)
@@ -1167,7 +1179,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
                out / "calibration" / "false_flag_rate.tsv")
         _write(pl.DataFrame(ffit.deployed_reliability(dfit, p_unknown, ref.eps)), out / "calibration" / "reliability_deployed.tsv")
     write_outputs(out, targets, lengths, given, bins, ref, n_sites, sole_contig, P, diff, redundancy,
-                  evidence=evidence, min_evidence=min_evidence, coverage=coverage, low_coverage=low_cov, too_short=short,
+                  evidence=evidence, evidence_reverse=evidence_rev, min_evidence=min_evidence, coverage=coverage, low_coverage=low_cov, too_short=short,
                   regional=regional, warnings=warn,
                   withhold_candidates=bool((params.get("calibration_guard") or {}).get("fired")))
     _write(bin_ev, out / "bin_evidence.tsv")

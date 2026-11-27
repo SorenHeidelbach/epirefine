@@ -11,6 +11,8 @@ Since the default --unknown-prior became `unbinned` (after 0.12.0) the pin is ch
 --unknown-prior bins, the unknown-genome prior those files were written with; and since the call gate became 10x
 and 5 kb (0.13), with the gates of 0.12 given explicitly (--min-contig-coverage 5 --min-contig-length 1000); since
 --strand-sites groups became the default (0.13), with --strand-sites sum.
+Rewritten once, on purpose, with the reverse direction of the evidence check for unbinned contigs (2026-11-27):
+unbinned contigs went from no_methylation_evidence to unbinned, nothing else changed.
 fitted_temperature is not pinned: since review F2 it is the community-only fit's own (it was the switch's).
 """
 import json

@@ -300,7 +300,7 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
                   redundancy: np.ndarray | None = None, evidence: np.ndarray | None = None, min_evidence: float = 3.0,
                   coverage: np.ndarray | None = None, low_coverage: np.ndarray | None = None,
                   too_short: np.ndarray | None = None, regional: dict | None = None, withhold_candidates: bool = False,
-                  warnings: dict | None = None):
+                  warnings: dict | None = None, evidence_reverse: np.ndarray | None = None):
     """Nanomotif-compatible files + epirefine's per-contig decision table. withhold_candidates (the calibration
     guard fired, so the run makes no call): include_contigs.tsv is written with its header and no row, so that no
     candidate reads as an inclusion to a tool that applies the file by its confidence labels. warnings (placement
@@ -363,9 +363,13 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
     status[(ref.include_bin >= 0) & (given < 0)] = "included"
     status[(ref.include_bin >= 0) & (given >= 0)] = "moved"
     if evidence is not None:
-        # kept / unbinned only because nothing could be seen: say so (expected log BF vs a random
-        # community genome below min_evidence, or no sites at all)
-        weak = np.isin(status, ["kept", "unbinned"]) & ~(np.nan_to_num(evidence, nan=0.0) >= min_evidence)
+        # kept / unbinned only because nothing could be seen: say so (expected log BF vs the unknown genome below
+        # min_evidence, or no sites at all). evidence_reverse (unbinned contigs): the
+        # reverse direction, unknown over the best bin; such a contig has no evidence only when both are low
+        e = np.nan_to_num(evidence, nan=0.0)
+        if evidence_reverse is not None:
+            e = np.fmax(e, np.nan_to_num(evidence_reverse, nan=0.0))
+        weak = np.isin(status, ["kept", "unbinned"]) & ~(e >= min_evidence)
         status[weak] = "no_methylation_evidence"
     if low_coverage is not None:
         # coverage too low: no decision was made about these contigs (binned or not)
@@ -389,6 +393,8 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         "map": [labels[k] for k in P.argmax(1)], "p_map": P.max(1), "p_unknown": P[:, -1],
         "credible_set_95": [",".join(credible_set(row, labels)) for row in P],
         "expected_evidence": evidence if evidence is not None else np.full(len(contigs), np.nan),
+        "expected_evidence_reverse": (evidence_reverse if evidence_reverse is not None
+                                      else np.full(len(contigs), np.nan)),
         "coverage": coverage if coverage is not None else np.full(len(contigs), np.nan),
         "p_regional_foreign": regional["p"][:, 1] if regional is not None else np.full(len(contigs), np.nan),
         "p_regional_mixed": regional["p"][:, 2] if regional is not None else np.full(len(contigs), np.nan),

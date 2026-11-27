@@ -1,0 +1,74 @@
+"""Expected evidence against the unknown the posteriors use (contig-model review, 2026-11-27, item 3).
+
+With --unknown-prior unbinned the posteriors score an unbinned genome with the unbinned contigs' state frequencies,
+not the bins' community draw (model.log_pi). E is now measured against that hypothesis (FittedModel.unbinned_profile),
+and an unbinned contig is called `no_methylation_evidence` only when the bin cannot be told from the unknown in
+either direction.
+"""
+import numpy as np
+from scipy.special import logsumexp
+
+import epirefine.assignability as A
+import epirefine.model as M
+from epirefine.grid import Grid
+from epirefine.refine import Refinement, write_outputs
+
+
+def _model(rng, H=5, Mg=7):
+    grid = Grid(64)
+    model = object.__new__(M.FittedModel)
+    lp = np.log(rng.dirichlet(np.ones(64) * 0.3, (H, Mg)))
+    model.grid, model.n_bins, model.log_prof = grid, H, lp
+    model.log_pi = np.log(np.exp(lp).mean(0))
+    model.T = M.transition_spec(grid, float("inf"))
+    return model
+
+
+def test_unbinned_profile_scores_as_the_state_mixture():
+    """Scoring against unbinned_profile(c) is sum over groups of log((1 - c) e^off + c e^on), the unknown's score."""
+    rng = np.random.default_rng(3)
+    model = _model(rng)
+    Lp = np.log(rng.dirichlet(np.ones(64), (40, 7)))
+    up = model.grid.x[None, :] >= 0.5
+    q = np.exp(logsumexp(np.where(up, model.log_pi, -np.inf), axis=-1))
+    l_on = np.where(up, model.log_pi, -np.inf) - np.log(q)[:, None]
+    l_off = np.where(~up, model.log_pi, -np.inf) - np.log1p(-q)[:, None]
+    off, on = logsumexp(Lp + l_off[None], -1), logsumexp(Lp + l_on[None], -1)
+    c = rng.uniform(0.05, 0.6, 7)
+    want = np.logaddexp(np.log1p(-c)[None] + off, np.log(c)[None] + on).sum(1)
+    got = A.score_units(Lp, model.unbinned_profile(c)[None])[:, 0]
+    np.testing.assert_allclose(got, want, rtol=1e-10)
+    # at the bins' own frequencies it is the community draw
+    np.testing.assert_allclose(A.score_units(Lp, model.unbinned_profile(q)[None])[:, 0],
+                               A.score_units(Lp, model.log_pi[None])[:, 0], rtol=1e-10)
+
+
+def test_margin_against_another_unknown_and_the_reverse_direction():
+    rng = np.random.default_rng(4)
+    model = _model(rng)
+    U = 50
+    H1, H0 = (-rng.gamma(2.0, 3.0, (U, 7, 64)) for _ in range(2))
+    t = rng.integers(0, model.n_bins, U)
+    base = A.margin_vs_unknown(model, H1, H0, t, 2.0)
+    np.testing.assert_allclose(A.margin_vs_unknown(model, H1, H0, t, 2.0, unknown_prof=model.log_pi), base)
+    other = model.unbinned_profile(np.full(7, 0.02))
+    assert not np.allclose(A.margin_vs_unknown(model, H1, H0, t, 2.0, unknown_prof=other), base)
+    rev = A.margin_unknown_vs_bin(model, H1, H0, t, 2.0, other)
+    assert rev.shape == (U,) and np.isfinite(rev).all()
+
+
+def test_unbinned_contig_needs_both_directions_low(tmp_path):
+    """E of the best bin over the unknown below 3 but the reverse above 3: the sites can tell the two apart, so the
+    contig is `unbinned`, not `no_methylation_evidence` (before 2026-11-27 only the first direction was read)."""
+    n = 3
+    ref = Refinement(p_unknown=0.5, eps=0.05, p_foreign=np.full(n, np.nan), best_alt=np.array([2, 2, 2]),
+                     p_best_alt=np.full(n, 0.95), contaminant=np.zeros(n, bool), candidate=np.zeros(n, bool),
+                     include_bin=np.full(n, -1))
+    P = np.tile([[0.04, 0.01, 0.95]], (n, 1))
+    lengths = {f"c{i}": 10_000 for i in range(n)}
+    write_outputs(tmp_path, list(lengths), lengths, np.array([-1, -1, -1]), ["b0", "b1"], ref, np.full(n, 100), set(),
+                  P, evidence=np.array([1.0, 1.0, 5.0]), evidence_reverse=np.array([1.0, 6.0, np.nan]))
+    import polars as pl
+    t = pl.read_csv(tmp_path / "contig_decisions.tsv", separator="\t")
+    assert t["status"].to_list() == ["no_methylation_evidence", "unbinned", "unbinned"]
+    assert t["expected_evidence_reverse"][1] == 6.0

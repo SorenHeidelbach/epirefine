@@ -1166,6 +1166,19 @@ class FittedModel:
             on[s:s + batch] = logsumexp(Lp + l_on[None], -1)
         return off, on, q
 
+    def unbinned_profile(self, c: np.ndarray) -> np.ndarray:
+        """log profile [M, G] of the unbinned-genome model with methylated share c[m] per group: the population
+        prior's part below 0.5 with weight 1 - c and its part at or above 0.5 with weight c, each renormalised (the
+        split of state_terms). Scoring a unit against it gives the unknown's score of --unknown-prior unbinned,
+        sum over groups of log((1 - c) exp(off) + c exp(on)), so the expected evidence can be measured against
+        the unknown hypothesis the posteriors use."""
+        up = self.grid.x[None, :] >= 0.5
+        q = np.clip(np.exp(logsumexp(np.where(up, self.log_pi, -np.inf), axis=-1)), 1e-9, 1 - 1e-9)
+        l_on = np.where(up, self.log_pi, -np.inf) - np.log(q)[:, None]
+        l_off = np.where(~up, self.log_pi, -np.inf) - np.log1p(-q)[:, None]
+        c = np.asarray(c, np.float64)[:, None]
+        return np.logaddexp(np.log1p(-c) + l_off, np.log(c) + l_on)
+
     def host_terms(self, sc: Scores, rows: np.ndarray, hosts: np.ndarray | None = None,
                    log_prof: np.ndarray | None = None, batch: int = 1000) -> np.ndarray:
         """Per-group terms A[n, M] of units `rows`, each under one bin: hosts[i], or log_prof[i] if given."""

@@ -703,10 +703,18 @@ E_u = \frac{1}{\hat T}\Big(\sum_m \log\sum_g e^{\bar L'_{umg}}\, p_{\hat b_u m g
 $$
 
 (`expected_evidence`). It uses only site positions and read counts, not the observed modified counts, so it cannot
-be self-serving.
+be self-serving. $\pi$ is the unknown hypothesis the posteriors use: with `--unknown-prior unbinned` (the default)
+the profile of the unbinned-genome model, $\pi^U_{mg} = (1 - c_m)\, \pi^{<}_{mg} + c_m\, \pi^{\ge}_{mg}$ (the
+community prior's parts below and at or above 0.5, renormalised, weighted by the unbinned contigs' methylated share
+$c_m$; `FittedModel.unbinned_profile`), whose score is the run's unknown score; with `--unknown-prior bins` the
+community draw. (Up to 2026-11-27 it was always the community draw, a different alternative from the one the
+posteriors used.) For an unbinned contig $E_u$ describes the best bin, not the contig, so the reverse direction is
+also computed: $E^{\leftarrow}_u$, the expected log Bayes factor of the unknown over $\hat b_u$ had the sites come
+from the unknown genome (Asimov at $\pi^U$'s mean levels; `expected_evidence_reverse`).
 
-**The rule.** A contig whose call would be `kept` (binned) or `unbinned`, and whose $E_u$ is below `--min-evidence`
-(3) or undefined (no sites), gets **no call**: status `no_methylation_evidence`. Its staying in its bin, or staying
+**The rule.** A contig whose call would be `kept` (binned) or `unbinned`, and whose $E_u$ (for an unbinned contig:
+both $E_u$ and $E^{\leftarrow}_u$) is below `--min-evidence` (3) or undefined (no sites), gets **no call**: status
+`no_methylation_evidence`. Its staying in its bin, or staying
 unbinned, is not supported by methylation, and the status says so instead of reporting a decision.
 
 **What a no call means, and what it does not.** The status is written last, after the flags, moves and inclusions
