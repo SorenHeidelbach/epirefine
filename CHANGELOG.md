@@ -6,6 +6,17 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 ## Unreleased
 
 ### Added
+- **`--strand-sites groups`** (option; the default stays `sum`). The two strands of an occurrence are summed only when
+  their bases are sites of the same motif groups; otherwise each strand is its own site. It removes the half-sites
+  that `sum` makes when one strand's base is also another motif's site (they read about 0.5 in a genome that
+  methylates only one of the motifs). Ordinary palindromes and complement pairs stay summed. The compiled reader
+  implements `sum` only, so this mode reads the pileup with the Python pass. Measured (development): 40 isolates,
+  methylated 6mA two-strand sites with one own strand 14,763 -> 0, mid-range share of N-motifs (GANTC out) 26.8 ->
+  1.4 points above the other motifs; simple-scorer errors 91 -> 93 of 2,385 pieces. 30 realistic communities: flag
+  precision and recall unchanged (413/420, 413/418), put-back recall 653 -> 675 of 785, placement precision
+  913/926 -> 939/954 (wrong placements 13 -> 15, whole binless genomes in both arms); not made the default because
+  placement precision fell. ZymoFecal: flags 88 -> 94, inclusions 314 -> 347, Hi-C at >= 10x flags 7/1/1 both,
+  inclusions agreeing 23/25 -> 24/26; cold run 40 min (pileup pass 19 min), main-process peak 21.2 -> 21.3 GB.
 - **Checks of the caller fit** (site model review, 2026-11-27). The fit of the caller model now warns in the log,
   one line per kind naming the motif groups: an optimiser that did not report convergence (its result is used as
   before: the best of its starting points), a methylated component with a mean below 0.6, a concentration at its
