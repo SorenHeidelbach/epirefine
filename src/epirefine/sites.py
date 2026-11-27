@@ -499,9 +499,13 @@ class _Worker:
         hit = pile.join(rec, on="key", how="inner")
         if not hit.height:
             return None
-        agg = hit.group_by("site").agg(pl.col("group").first(), (pl.col("key") // 8).min().alias("pk"),
-                                       pl.col("n_valid").sum().alias("n"), pl.col("n_mod").sum().alias("k"),
-                                       pl.col("half").first())
+        # in site-id order: the order of group_by is a hash order, and the part files keep it for sites at one
+        # position (two modification types, or two strands' sites of different motifs), so that the files differed
+        # with the blocks and from the compiled reader's (which emits sites in this order)
+        agg = (hit.group_by("site").agg(pl.col("group").first(), (pl.col("key") // 8).min().alias("pk"),
+                                        pl.col("n_valid").sum().alias("n"), pl.col("n_mod").sum().alias("k"),
+                                        pl.col("half").first())
+               .sort("site"))
         cid = np.array(cids, np.int32)[(agg["site"].to_numpy() >> 50) & 0xFFF]
         out = pl.DataFrame({"contig": cid, "group": agg["group"], "pos": agg["pk"].to_numpy() & ((1 << 33) - 1),
                             "n": agg["n"], "k": agg["k"]}).cast(SITE_SCHEMA)
@@ -525,28 +529,41 @@ def same_pairs(motifs, pairing: str) -> bool:
 def _rs(cfg: dict | None = None):
     """The compiled pileup reader (epirefine._kernels, through epirefine._rs), or None when the Python pass runs:
     switched off (EPIREFINE_RS=0), no compiled extension in this install, or (cfg given) a site definition the
-    reader does not implement: it builds the sites of 0.10 (complement pairs by sequence, strands summed, shared
-    positions by the motifs' record counts), so --shared-sites motif, --strand-sites auto or split, and a
-    --complement-pairs rule that pairs this motif list differently are read by the Python pass, which is the
-    reference."""
+    reader does not implement. It implements complement pairs by sequence, shared positions by the motifs' record
+    counts and every --strand-sites rule (sum, groups, auto, split; the rules other than sum from the build that
+    has "pileup_reader_strand_sites"), so --shared-sites motif and a --complement-pairs rule that pairs this motif
+    list differently are read by the Python pass, which is the reference: both write the same site rows."""
     if cfg is not None:
-        if cfg.get("group_rank") is not None or cfg.get("strand_sites", "sum") != "sum":
+        if cfg.get("group_rank") is not None:
             return None
         if not same_pairs(cfg["motifs"], cfg.get("pairing", "sequence")):
             return None
+        if cfg.get("strand_sites", "sum") != "sum":
+            return _rs_kernels("pileup_reader_strand_sites")
     return _rs_kernels("pileup_reader")
 
 
-def _run_range_rs(rs, cfg: dict, path: str, start: int, end: int, out_prefix: str, flush_rows: int):
-    """_run_range with the compiled reader: the same site rows, part files of whole contigs and bookkeeping."""
+def _run_range_rs(rs, cfg: dict, path: str, start: int, end: int, out_prefix: str, flush_rows: int,
+                  block: int | None = None):
+    """_run_range with the compiled reader: the same site rows, part files of whole contigs and bookkeeping.
+
+    The same part files, byte for byte, when `block` is given (a build with "pileup_reader_strand_sites"): the reader
+    ends its batches where the Python pass, reading the text in blocks of that size, flushes a part file; rows are
+    sorted by (contig, pos) and, at one position, kept in site-id order (the reader emits the sites of a contig in
+    that order; the Python pass sorts them so)."""
     asm = EncodedAssembly(cfg["asm_dir"])
     reader = rs.PileupReader(path, start, end, names=asm.names, offsets=asm.offsets, lengths=asm.lengths,
                              codes=asm.codes, motifs=cfg["motifs"], group_of=cfg["group_of"],
-                             motif_rank=cfg["motif_rank"], wanted=cfg["wanted"])
+                             motif_rank=cfg["motif_rank"], wanted=cfg["wanted"],
+                             strand_sites=cfg.get("strand_sites", "sum"),
+                             **({"python_block": block} if block is not None and rs.supports("pileup_reader_strand_sites")
+                                else {}))
+    # the column half (strand rules groups and auto) as the Python pass writes it, after the five of SITE_SCHEMA
+    schema = SITE_SCHEMA | ({"half": pl.Int8} if cfg.get("strand_sites", "sum") in ("auto", "groups") else {})
     parts = []
     for batch in reader.batches(flush_rows):
         f = f"{out_prefix}_{len(parts):04d}.parquet"
-        pl.DataFrame(batch, schema=SITE_SCHEMA).sort("contig", "pos").write_parquet(f, compression="zstd")
+        pl.DataFrame(batch, schema=schema).sort("contig", "pos", maintain_order=True).write_parquet(f, compression="zstd")
         parts.append(f)
     names = reader.contigs
     return {"parts": parts, "contigs": sorted(names), "first": names[0] if names else None,
@@ -557,7 +574,7 @@ def _run_range(cfg: dict, path: str, start: int, end: int, out_prefix: str, bloc
     rs = _rs(cfg)
     _rs_state.count("pileup_reader", rs is not None)
     if rs is not None:
-        return _run_range_rs(rs, cfg, path, start, end, out_prefix, flush_rows)
+        return _run_range_rs(rs, cfg, path, start, end, out_prefix, flush_rows, block)
     w = _Worker(cfg)
     seen: set = set()
     parts, buf, n_buf = [], [], 0
@@ -571,7 +588,7 @@ def _run_range(cfg: dict, path: str, start: int, end: int, out_prefix: str, bloc
         nonlocal buf, n_buf
         if buf:
             f = f"{out_prefix}_{len(parts):04d}.parquet"
-            pl.concat(buf).sort("contig", "pos").write_parquet(f, compression="zstd")
+            pl.concat(buf).sort("contig", "pos", maintain_order=True).write_parquet(f, compression="zstd")
             parts.append(f)
             buf, n_buf = [], 0
 
