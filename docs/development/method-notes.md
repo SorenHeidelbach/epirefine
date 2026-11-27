@@ -133,10 +133,10 @@ A motif is matched on both strands of every contig. An occurrence on the forward
 position $p$ gives a record at $(s + p, +)$; an occurrence of the reverse complement at $s$, of length $\ell$, gives a
 record at $(s + \ell - 1 - p, -)$. A record is joined to pileup rows of its own modification code only.
 
-The unit of evidence is a **site**. With the default `--strand-sites sum`, the two records of one occurrence of a
+The unit of evidence is a **site**. With `--strand-sites sum` (the default up to 0.12.0), the two records of one occurrence of a
 palindrome (GATC), or of a motif listed with its reverse complement of the same modification type
 (`--complement-pairs sequence`, for example a Type I bipartite pair), form one two-strand site; other motifs give
-single-strand sites. With `--strand-sites groups` an occurrence is summed only when the bases of its two strands
+single-strand sites. With `--strand-sites groups` (the default since 0.13) an occurrence is summed only when the bases of its two strands
 are sites of the same motif groups (before the most-specific rule gives each base one group); otherwise each strand
 is its own site. This keeps ordinary palindromes and complement pairs summed and splits the occurrences where one
 strand is also another motif's site (a bipartite motif whose adenine on one strand is a GATC adenine): summed, such

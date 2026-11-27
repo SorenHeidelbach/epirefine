@@ -1,5 +1,9 @@
 """Golden snapshot of the decisions on the synthetic community (seed 1, default options).
 
+tests/data/golden_sum_decisions.tsv and golden_sum_params.json hold the snapshot as it was before --strand-sites
+groups became the default (commit 14a5a56, default --strand-sites sum). They are not regenerated: a run with
+--strand-sites sum must still match them, so the old behaviour stays available unchanged.
+
 tests/data/golden_decisions.tsv holds, per contig, its given bin, status, new bin and best alternative, and
 the probabilities of the decision table rounded to 6 decimals; tests/data/golden_params.json the fitted
 parameters. Any change to a label, or to a number by more than the tolerance below, fails with the list of
@@ -27,6 +31,8 @@ import pytest
 DATA = Path(__file__).parent / "data"
 GOLDEN = DATA / "golden_decisions.tsv"
 GOLDEN_PARAMS = DATA / "golden_params.json"
+GOLDEN_SUM = DATA / "golden_sum_decisions.tsv"
+GOLDEN_SUM_PARAMS = DATA / "golden_sum_params.json"
 LABELS = ["given_bin", "status", "new_bin", "best_alternative", "map"]
 NUMBERS = ["p_contaminant", "p_best_alternative", "p_map", "p_unknown", "methylome_difference", "redundancy_with_bin"]
 PARAMS = ["tau", "temperature", "fitted_temperature", "p_unknown", "contamination_rate", "unknown_eta", "unknown_lam",
@@ -70,13 +76,8 @@ def _close(a, b) -> bool:
     return abs(a - b) <= ATOL * max(1.0, abs(a))
 
 
-def test_decisions_match_the_golden_snapshot(base_run):
-    got = _snapshot(base_run)
-    if UPDATE:
-        DATA.mkdir(exist_ok=True)
-        GOLDEN.write_text("\n".join(got) + "\n")
-        pytest.skip(f"golden snapshot rewritten: {GOLDEN.name}")
-    want = GOLDEN.read_text().splitlines()
+def _decision_differences(got: list[str], path: Path) -> list[str]:
+    want = path.read_text().splitlines()
     header = want[0].split("\t")
     assert got[0].split("\t") == header, "snapshot columns changed; regenerate on purpose (see module docstring)"
     exp = {line.split("\t")[0]: line.split("\t") for line in want[1:]}
@@ -88,6 +89,16 @@ def test_decisions_match_the_golden_snapshot(base_run):
             same = a == b if name in LABELS else _same_number(a, b)
             if not same:
                 diff.append(f"{c}: {name} {a} -> {b}")
+    return diff
+
+
+def test_decisions_match_the_golden_snapshot(base_run):
+    got = _snapshot(base_run)
+    if UPDATE:
+        DATA.mkdir(exist_ok=True)
+        GOLDEN.write_text("\n".join(got) + "\n")
+        pytest.skip(f"golden snapshot rewritten: {GOLDEN.name}")
+    diff = _decision_differences(got, GOLDEN)
     assert not diff, (f"{len(diff)} differences from tests/data/{GOLDEN.name} (golden -> now):\n  " + "\n  ".join(diff)
                       + "\nIf the change is intended, regenerate with EPIREFINE_UPDATE_GOLDEN=1 and commit the file.")
 
@@ -101,6 +112,17 @@ def test_fitted_parameters_match_the_golden_snapshot(base_run):
     diff = [f"{k}: {want.get(k)} -> {got.get(k)}" for k in PARAMS if not _close(want.get(k), got.get(k))]
     assert not diff, (f"fitted parameters differ from tests/data/{GOLDEN_PARAMS.name} (golden -> now):\n  "
                       + "\n  ".join(diff) + "\nIf the change is intended, regenerate with EPIREFINE_UPDATE_GOLDEN=1.")
+
+
+def test_strand_sites_sum_reproduces_the_snapshot_before_groups(sum_run):
+    """--strand-sites sum (the default up to 0.12.0) still gives the decisions and fitted parameters of the snapshot
+    recorded before --strand-sites groups became the default."""
+    diff = _decision_differences(_snapshot(sum_run), GOLDEN_SUM)
+    assert not diff, f"{len(diff)} differences from tests/data/{GOLDEN_SUM.name}:\n  " + "\n  ".join(diff)
+    want, got = json.loads(GOLDEN_SUM_PARAMS.read_text()), _params(sum_run)
+    diff = [f"{k}: {want.get(k)} -> {got.get(k)}" for k in PARAMS if not _close(want.get(k), got.get(k))]
+    assert not diff, f"fitted parameters differ from tests/data/{GOLDEN_SUM_PARAMS.name}:\n  " + "\n  ".join(diff)
+    assert json.loads((sum_run.out / "params.json").read_text())["strand_sites"] == "sum"
 
 
 def test_snapshot_comparison_reports_changes():

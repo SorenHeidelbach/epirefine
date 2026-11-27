@@ -141,7 +141,7 @@ def _site_cache_key(assembly, pileup, motifs, group_of, motif_rank, group_rank, 
 
 
 def check_cache(cache_dir, assembly, pileup, motifs_path, seed=1, group_sample_bp=50e6, min_jaccard=0.9,
-                shared_sites="sample", complement_pairs="sequence", strand_sites="sum", log=None) -> tuple[bool, str]:
+                shared_sites="sample", complement_pairs="sequence", strand_sites="groups", log=None) -> tuple[bool, str]:
     """Would a run with these inputs and options reuse the site cache in cache_dir? (True, why) or (False, why).
     Does what a run does up to the cache, without the pass over the pileup: reads the motif table, the contig
     names and the grouping sample (from the cache's encoded assembly when it was built from this assembly, else
@@ -420,7 +420,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         estimate_min_coverage=None, estimate_min_length=None, motif_noise_filter=True, group_weights=True, include_threshold_unmethylated=0.95, regional_model=True, do_calibrate=True, frag_lengths=DEFAULT_LENGTHS, frags_per_bin=30, frag_budget=6000,
         tau=None, temperature=None, contam_eps=0.05, allow_sharpening=False, min_jaccard=0.9,
         variation="beta", group_sample_bp=50e6, workers=None, cache_dir=None, write_motif_fit=False, seed=1,
-        shared_sites="sample", complement_pairs="sequence", strand_sites="sum", noise_max_off_share=1.0,
+        shared_sites="sample", complement_pairs="sequence", strand_sites="groups", noise_max_off_share=1.0,
         regional_leave_out="chunk", regional_withdraw="vs_foreign",
         regional_tempered=False, gate_leave_out="none", gate_unweighted=False, eps_gated=False,
         redundancy_order="independent", two_state_warning=0.2,

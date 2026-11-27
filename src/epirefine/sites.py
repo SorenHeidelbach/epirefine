@@ -620,8 +620,8 @@ def extract_sites(asm: EncodedAssembly, pileup, motifs: list[Motif], group_of: l
            "group_rank": list(group_rank) if group_rank is not None else None,
            "pairing": pairing, "strand_sites": strand_sites}
     rs = _rs(cfg)
-    log(f"  pileup pass: {len(ranges)} byte ranges on {min(workers, len(ranges))} workers"
-        + (" (compiled reader)" if rs is not None else ""))
+    log(f"  pileup pass: {len(ranges)} byte ranges on {min(workers, len(ranges))} workers, --strand-sites {strand_sites}"
+        + (" (compiled reader)" if rs is not None else " (Python pass)"))
     env_before = os.environ.get("POLARS_MAX_THREADS")
     os.environ["POLARS_MAX_THREADS"] = "1"
     try:

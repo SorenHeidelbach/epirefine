@@ -240,7 +240,9 @@ epirefine run ... --out strict --contamination-threshold 0.9 --cache-dir epirefi
 ```
 
 The cache is reused when the assembly, pileup and motifs are the same (and the motif-grouping options; see
-`docs/usage.md`). `epirefine cache check` tells beforehand whether a run would reuse it.
+`docs/usage.md`). `epirefine cache check` tells beforehand whether a run would reuse it. A cache from 0.12.0 or
+earlier was built with the strands always summed (`--strand-sites sum`, the default then); a run at today's default
+(`groups`) builds a new one, and a run with `--strand-sites sum` reuses it.
 
 ### Are results reproducible?
 

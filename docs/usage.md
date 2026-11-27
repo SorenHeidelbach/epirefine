@@ -59,7 +59,7 @@ where the evaluations report them. Most users only set the inputs, `--out` and `
 | `--group-sample-mb` | 50 | Mb of sequence sampled to measure the overlap between motifs. |
 | `--shared-sites` | `sample` | Which group gets a site that motifs of several groups match: the group with the fewest occurrences in the sampled sequence (`sample`), or the one whose motif is rarest in random sequence (`motif`; does not depend on the sample or the seed). |
 | `--complement-pairs` | `sequence` | A motif and its reverse complement in the motif list: one two-strand site per occurrence, paired by sequence (`sequence`); paired only when each has a single modified position (`position`; the same sites unless a sequence is listed with several modified positions); or kept as two motifs with single-strand sites (`separate`). |
-| `--strand-sites` | `sum` | Reads of the two strands at one occurrence of a palindrome or complement pair: summed into one site (`sum`); one site per strand (`split`); summed unless the strands can differ, i.e. complement pairs and occurrences where one strand is also a site of another motif group (`auto`); or summed unless the bases of the two strands are sites of different sets of motif groups (`groups`: ordinary palindromes and complement pairs stay summed). |
+| `--strand-sites` | `groups` | Reads of the two strands at one occurrence of a palindrome or complement pair: summed into one site unless the bases of the two strands are sites of different sets of motif groups, then one site per strand (`groups`, the default since 0.13: no half-methylated sites where one strand's base is also another motif's site; ordinary palindromes and complement pairs stay summed); always summed (`sum`, the default up to 0.12.0, and the only rule the compiled pileup reader implements); one site per strand (`split`); or summed unless the strands can differ, i.e. complement pairs and occurrences where one strand is also a site of another motif group (`auto`). With any rule but `sum` the pileup is read by the Python pass (on a 308 GB fecal pileup, development: 19 min with 12 workers). |
 | `--noise-max-off-share` | 1 | Call a motif group noise only when at most this share of the bins that measure it leave it unmethylated (1 = not used). |
 | `--no-motif-noise-filter` | off | Keep motif groups that look like basecaller noise (partly methylated on many contigs of many bins; see `motif_noise.tsv`). By default they are dropped. |
 | `--no-group-weights` | off | Count every motif group fully. By default, groups that can share sites and are methylated in the same bins share one weight, so variants of one enzyme don't vote several times (see `group_weights.tsv`). |
@@ -127,7 +127,10 @@ The cache is reused when its key matches: the assembly and the pileup (path, siz
 fingerprint of a few 1 MiB blocks at the start, middle and end of each file; small files are hashed whole), the
 motif list, the motif groups (which depend on `--seed`, `--group-sample-mb` and `--min-jaccard`) and the site
 rules `--shared-sites`, `--complement-pairs` and `--strand-sites`. `--calibration-seed` and every decision
-option leave it valid. Caches written before 0.12 have no fingerprint (format 1); they are reused on path, size and
+option leave it valid. A cache written by 0.12.0 or earlier holds `--strand-sites sum` sites: a run at the default
+`groups` rebuilds it in place, overwriting its sites (the log says "inputs differ (strand_sites)" and that
+`--strand-sites sum` would reuse it; `epirefine cache check` says the same beforehand).
+Caches written before 0.12 have no fingerprint (format 1); they are reused on path, size and
 time as before, and the log says so.
 
 ```bash
