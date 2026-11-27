@@ -46,6 +46,11 @@ class DetectionParams:
     kappa1: float
     pi1: float = 0.5
     n_sites: int = 0
+    # reported only (detection_model.tsv), never used by the model: the fitted weight of the methylated component on
+    # the methylated bins' sites (NaN when no bin is labelled methylated and the component is the mod type's), and
+    # the number of bins labelled methylated in the group
+    omega: float = float("nan")
+    meth_bins: int = 0
 
     def to_theta(self):
         return np.array([logit(2 * self.mu0), np.log(self.kappa0), logit(2 * self.mu1 - 1), np.log(self.kappa1)])
@@ -376,5 +381,6 @@ def fit_detection_by_bin(counts: pl.DataFrame, group_modtype: dict[int, str], un
     if log is not None:
         for line in fit_warnings(fits, type_fits, meth_bins, group_names):
             log(line)
-    return {g: DetectionParams(mu0, k0, mu1, k1, float(meth_frac.get(g, 0.0)), int(n_sites.get(g, 0)))
-            for g, mu0, k0, mu1, k1, _, _ in sorted(fits, key=lambda r: r[0])}
+    return {g: DetectionParams(mu0, k0, mu1, k1, float(meth_frac.get(g, 0.0)), int(n_sites.get(g, 0)), omega,
+                               int(meth_bins.get(g, 0)))
+            for g, mu0, k0, mu1, k1, omega, _ in sorted(fits, key=lambda r: r[0])}

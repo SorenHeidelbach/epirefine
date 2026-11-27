@@ -97,3 +97,13 @@ def test_note_reports_bounds_and_convergence():
     D._note(info, R(), np.log(1e4 / 1.02))
     assert info["kappa_at_bound"] is False
     D._note(None, R(), 0.0)   # no info asked for: nothing to do
+
+
+def test_detection_table_reports_omega_and_methylated_bins():
+    c = _counts({0: [0.9, 0.9, 0.9, 0.02, 0.02], 1: [0.02] * 5})
+    det, _ = _fit(c, {0: "a", 1: "a"})
+    t = D.detection_table(det)
+    assert t.columns[-2:] == ["omega", "meth_bins"]
+    r = {row["group"]: row for row in t.iter_rows(named=True)}
+    assert 0.9 < r[0]["omega"] <= 1 and r[0]["meth_bins"] == 3
+    assert np.isnan(r[1]["omega"]) and r[1]["meth_bins"] == 0   # no methylated bin: the type's component
