@@ -55,11 +55,16 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   - realistic community s1 (1.6 GB pileup, 4 workers): pileup pass 19.9 s -> 5.9 s; largest process 1.86 -> 0.24
     GB, all processes 2.38 -> 0.66 GB; 16 of 16 part files byte-identical between the two; a full run gives all 24
     output files byte-identical to the stored Python-pass run.
-  - ZymoFecal (39 GB BGZF pileup, 12 workers, cold): pileup pass 19.1 -> 6.0 min, whole run 40.2 -> 27.3 min;
-    main-process peak 21.3 -> 21.4 GiB, largest worker 3.83 -> 3.14 GB; cgroup peak (page cache included) 36.0 ->
-    44.0 GiB, not split into page cache and process memory (no sampler in that run). All 24 output files
-    byte-identical to the stored Python-pass run (p_unknown, temperature and tau identical); same 833,024,450 sites,
-    170,972,813 of them half.
+  - ZymoFecal (39 GB BGZF pileup, 12 workers, cold; two runs): pileup pass 19.1 -> 6.0 and 5.9 min, whole run 40.2
+    -> 27.3 and 24.4 min. All 24 output files byte-identical to the stored Python-pass run in both (p_unknown,
+    temperature and tau identical); same 833,024,450 sites, 170,972,813 of them half. Memory (per-process samplers,
+    second run against the Python-pass run): process memory does not go up. Summed anonymous memory of all processes
+    peaks at 27.4 GiB in both, in the unit tables after the pass; inside the pass it is 10.9 GiB, against 20.5 GiB
+    for the Python pass. Main-process high-water mark 21.0 GiB (21.3), largest worker 3.0 GiB (3.6; 1.6 GiB in the
+    pass). The cgroup peak rises 35.8 -> 41.9 GiB (44.0 in the first run), and the rise is page cache only: inside
+    the pass the cgroup holds 33.8 GiB of file pages and 7.6 GiB anon, against 19.1 and 16.5 GiB at the Python
+    pass's peak. The faster reader takes the pileup in sooner than the kernel reclaims its pages. Page cache is
+    reclaimable and gives way under a memory cap.
   - Test community: pass 1.4 s -> 1.2 s, part file identical.
 - A test helper (`kernels_reference.compare_range`) compared the compiled reader with itself: `_run_range` takes the
   reader whenever it can. It now switches the reader off for the Python side.
