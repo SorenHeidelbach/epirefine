@@ -5,11 +5,22 @@ A motif site is either methylated (s=1) or not (s=0). Read counts at a site:
     k | n, s=0 ~ BetaBinomial(n, mu0, kappa0)   false-positive calls; mu0 = per-motif FP level
     k | n, s=1 ~ BetaBinomial(n, mu1, kappa1)   true calls; mu1 = per-motif detection ceiling
 
-Parameters are fitted on *all* sites of the group in the sample (all bins, all contigs) as a
-two-component mixture. Mod-type level parameters are fitted first by pooling groups of the same
-mod type, then each group is fitted with a Gaussian prior (in transformed space) centred on its
-mod-type fit. Groups that are methylated nowhere (or everywhere) therefore borrow the missing
-component from the mod type.
+The pipeline fits these with the bins as labels (`fit_detection_by_bin`, dev log D19): per motif
+group and bin, the pooled read fraction labels the bin's sites unmethylated (< 0.2) or methylated
+(> 0.5); the unmethylated component is a beta-binomial fitted on the unmethylated bins' sites, the
+methylated component a mixture omega f1 + (1 - omega) f0 (f0 fixed) on the methylated bins' sites,
+so a methylated bin may be partly methylated. Unbinned contigs do not enter the fit. Mod-type fits
+come first, on the sites of all groups of the type; each group is then fitted by MAP with a
+Gaussian prior (in transformed space) centred on its mod-type fit. A group without labelled bins
+of one kind takes that component from its mod type.
+
+The fits are checked, not changed: an optimiser that does not report convergence, a methylated
+component with a mean below 0.6 (it overlaps a noisy unmethylated one), a concentration at its
+bound and a methylated component that rests on one labelled bin are logged as warnings, and the
+values the fit returns are used as they are.
+
+`fit_detection` is the older fit on all sites of a group as one two-component mixture. It
+collapses when few of many bins methylate a motif; the pipeline no longer uses it.
 """
 from __future__ import annotations
 
