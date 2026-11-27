@@ -47,8 +47,10 @@ One row per contig of the assembly.
 | `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site ([below](#coverage-and-the-two-gates)); 0 for a contig without motif sites; below `--min-contig-coverage` (10) it gets no call |
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
-| `kmer_check`, `kmer_bin` | only with `--kmer-check`: the result of the composition check for a placement into `kmer_bin` (`passed`, `blocked`, `not_assessable` (the bin is too small), `exempt` (listed in `--kmer-check-exempt`); empty for contigs not checked) |
-| `kmer_percentile`, `kmer_windows`, `kmer_window_length`, `kmer_contig_windows`, `kmer_distance_ratio` | only with `--kmer-check`: share (%) of the bin's own pieces whose distance to the bin is below the contig's (for a long contig, below the median of its pieces' distances); the number of the bin's pieces and their length (bp: the contig's length below twice `--kmer-check-max-window`, else that cap; 0 when the bin cannot hold 20 pieces of that length); the number of the contig's own windows (1 = the whole contig, more = its median distance is compared); the contig's distance (or median) divided by the `--kmer-check-percentile` percentile of the pieces' distances (blocked above `--kmer-check-margin`) |
+| `coverage_fold` | placements only ([placement warnings](#placement-warnings)): the contig's `coverage` divided by the length-weighted mean `coverage` of the bin it is placed into (that bin's contigs as given, contigs with coverage 0 left out); empty for other contigs, and when no contig of the bin has coverage |
+| `gc_z` | placements only: the contig's GC (G+C of A+C+G+T) minus the mean GC of 200 windows of the contig's length from the bin, divided by their standard deviation; empty when not assessable |
+| `kmer_distance_ratio` | placements only: the contig's tetranucleotide distance to the bin divided by the 99th percentile of the same 200 windows' distances to the rest of the bin (1 = at the edge of the bin's own range); empty when not assessable |
+| `warnings` | placements only: the warnings that fire, `;`-separated, in the order coverage, gc, kmer; empty when none ([format](#placement-warnings)) |
 
 ### Statuses
 
@@ -61,7 +63,6 @@ One row per contig of the assembly.
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
-| `kmer_mismatch` | unbinned; would be included, but `--kmer-check` blocked it: its tetranucleotide distance to the bin is more than `--kmer-check-margin` times the `--kmer-check-percentile` percentile of the bin's own pieces of its length. A contaminant whose move was blocked stays `contaminant` | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
 | `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
@@ -70,6 +71,42 @@ One row per contig of the assembly.
 `low_coverage` and `too_short` contigs get no call and no `p_contaminant`. Those at or above the estimate gate
 (`--estimate-min-coverage` 5 and `--estimate-min-length` 1 kb) still enter the estimates (unknown share, contamination
 rate, unbinned-genome prior, calibration pieces); those below it take no part in any estimate. `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
+
+### Placement warnings
+
+A placement is the inclusion of an unbinned contig (`included`) or the move of a flagged one (`moved`). For every
+placement EpiRefine measures how far the contig is from the bin it is placed into, in three ways, and writes the
+magnitudes (`coverage_fold`, `gc_z`, `kmer_distance_ratio`) whether a warning fires or not, so that you can apply
+your own cut-off. A warning fires at these defaults:
+
+| Warning | Fires when | Example | Option |
+|---|---|---|---|
+| `coverage` | `coverage_fold` ≥ 3, or ≤ 1/3 | `coverage=3.4x_above_bin`, `coverage=4.1x_below_bin` (fold 0.24) | `--warn-coverage-fold` |
+| `gc` | \|`gc_z`\| > 4 | `gc=+5.2sd`, `gc=-4.3sd` | `--warn-gc-z` |
+| `kmer` | `kmer_distance_ratio` ≥ 1.5 | `kmer=1.8x_bin_range` | `--warn-kmer-ratio` |
+
+The column `warnings` lists the warnings that fire, in the order coverage, gc, kmer, separated by `;`, with no
+spaces, each as `name=magnitude` (one decimal), for example `coverage=6.2x_above_bin;gc=-4.6sd`. Split on `;`, then
+on the first `=`. An empty cell means no warning, or nothing that could be measured: see the three number columns.
+
+**A warning does not say the placement is wrong.** Multi-copy plasmids and phages often differ in coverage and
+composition from their host, and the contigs a binner leaves unbinned are often the unusual parts of a genome
+(islands, rRNA operons, mobile elements). The warnings block nothing and change no decision: the bins and statuses are
+those of a run with `--no-warnings`, which leaves the four columns out. On six real community samples with Hi-C
+(exploratory), placements that Hi-C could judge were confirmed by it about as often with a warning as without.
+
+How each is measured:
+
+- Coverage: the contig's `coverage` over the bin's length-weighted mean `coverage`, from the bin's contigs as given
+  (before refinement; contigs with coverage 0 left out). A single-contig bin is compared with its one contig.
+- GC and k-mer: 200 windows of the contig's length are drawn from the bin's contigs that are not flagged (start
+  positions uniform over every place a window fits inside one contig; a single-contig bin gives windows along its
+  contig). A contig at least twice `--warn-max-window` (50 kb) long is compared through its own windows of that
+  length: the median of their GC, and the median of their k-mer distances, against bin windows of that length. The
+  k-mer distance is the Euclidean distance between frequencies of the 136 canonical tetranucleotides (a 4-mer and its
+  reverse complement counted together); each bin window is compared with the bin without it. The same windows serve
+  GC and k-mer. Not assessable (empty) when the bin cannot hold 20 disjoint windows of the length used. The windows
+  come from a random generator per contig and bin, seeded from `--seed`: the same for any number of workers.
 
 ### Coverage and the two gates
 
@@ -103,8 +140,7 @@ columns), so scripts written for that format read them unchanged.
 - **`include_contigs.tsv`**: inclusion candidates with probability ≥ 0.5: `contig`, `bin` (its current bin or
   `unbinned`), `assigned_bin`, `method`, `prob`, `mean_prob`, `confidence` (`high_confidence` ≥ 0.95,
   `medium_confidence` ≥ 0.8, `low_confidence` ≥ 0.5; `dropped_redundant` for a candidate that reached the inclusion
-  threshold but was not added because the bin already holds its sequence; `dropped_kmer_mismatch` for one that
-  `--kmer-check` blocked). This lists candidates, not decisions:
+  threshold but was not added because the bin already holds its sequence). This lists candidates, not decisions:
   inclusion is applied at 0.9 (0.95 for a bin without detected methylation), so some `medium_confidence` rows are
   applied and the contigs actually added are those with status `included` or `moved` in `contig_decisions.tsv`.
   When the calibration guard fires (`params.json` `calibration_guard.fired`), the file has its header and no row.
@@ -250,10 +286,10 @@ string `"inf"` (a `tau` of `"inf"` means no variation between a contig and its b
 Memory: `tables_in_memory` (`--tables-in-memory`). The rule
 variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_leave_out`, `gate_unweighted`,
 `eps_gated`, `unknown_prior`, `unknown_prior_strength`, `two_state_warning`, `redundancy_order`,
-`siteless_bin_guard`. The composition check: `kmer_check`, `kmer_check_exempt` (the file's path), `kmer_check_scope`,
-`kmer_check_max_window`, `kmer_check_percentile`, `kmer_check_margin`;
-with `--kmer-check`, `kmer_check_result` holds the counts of placements `passed`, `blocked`, `not_assessable` and
-`exempt`, `n_exempt_listed` (names in the file), `n_exempt_matched` (of those, contigs of the assembly) and `seconds`. The calibration-core options: `temperature_law`, `evidence_temperature`.
+`siteless_bin_guard`. The placement warnings: `placement_warnings` (false with `--no-warnings`),
+`warn_coverage_fold`, `warn_gc_z`, `warn_kmer_ratio`, `warn_max_window`; with the warnings on,
+`placement_warnings_result` holds the number of `placements`, how many carry each warning (`warned`), how many carry
+any (`any`), and how many could not be measured (`not_assessable`, per warning). The calibration-core options: `temperature_law`, `evidence_temperature`.
 `relatives` and `unknown_share` hold the values used (`community-only` and `t1` by default), not `null`.
 
 **Fitted values.**

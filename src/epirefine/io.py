@@ -60,17 +60,6 @@ def fasta_subset(path, names) -> dict[str, str]:
     return {c: got[c] for c in names}
 
 
-def read_contig_list(path) -> list[str]:
-    """Contig names, one per line (the first word of the line; empty lines and lines starting with # skipped)."""
-    out = []
-    with _open(path) as fh:
-        for line in fh:
-            w = line.split()
-            if w and not w[0].startswith("#"):
-                out.append(w[0])
-    return out
-
-
 def read_contig_bin(path, log=None) -> dict[str, str]:
     """Two tab-separated columns, contig and bin, no header (Nanomotif/DAS Tool style). A header line is
     tolerated, as are Windows line ends and empty lines. Rows that are not contig<TAB>bin are counted and

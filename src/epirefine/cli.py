@@ -4,7 +4,7 @@ import argparse
 import sys
 import traceback
 
-from . import composition
+from . import composition, placement_warnings
 from .calibrate import DEFAULT_LENGTHS
 
 
@@ -58,27 +58,21 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--max-redundancy", type=float, default=0.3,
                    help="don't include a contig when at least this share of its k-mers is already in the bin "
                         "(1 = no redundancy check)")
-    g.add_argument("--kmer-check", action="store_true",
-                   help="block a placement when the contig's tetranucleotide composition is a serious outlier: its "
-                        "distance to the bin is above --kmer-check-margin x the --kmer-check-percentile-th percentile "
-                        "of 200 pieces of the bin's own sequence of the contig's length (a contig at least twice "
-                        "--kmer-check-max-window long: the median of its windows of that length); status "
-                        "kmer_mismatch; contig_decisions.tsv columns kmer_*; off by default")
-    g.add_argument("--kmer-check-exempt", metavar="FILE",
-                   help="with --kmer-check: contigs that skip the check, one name per line (e.g. plasmids and viruses, "
-                        "whose composition differs from their host's; default: none)")
-    g.add_argument("--kmer-check-max-window", type=int, default=50_000,
-                   help="with --kmer-check: longest window (bp, default 50000); longer contigs are compared through "
-                        "windows of this length, taken from both the contig and the bin")
-    g.add_argument("--kmer-check-percentile", type=float, default=composition.PERCENTILE,
-                   help="with --kmer-check: the percentile of the bin's pieces' distances the contig is compared with "
-                        "(100 = their maximum; default %(default)g)")
-    g.add_argument("--kmer-check-margin", type=float, default=composition.MARGIN,
-                   help="with --kmer-check: block when the contig's distance is above this multiple of that "
-                        "percentile (default %(default)g)")
-    g.add_argument("--kmer-check-scope", choices=["placements", "inclusions"], default="placements",
-                   help="with --kmer-check: check inclusions of unbinned contigs and moves of flagged contigs "
-                        "(placements), or inclusions only")
+    g.add_argument("--no-warnings", action="store_true",
+                   help="don't measure placements against their new bin (contig_decisions.tsv then has no columns "
+                        "coverage_fold, gc_z, kmer_distance_ratio, warnings). The warnings block nothing")
+    g.add_argument("--warn-coverage-fold", type=float, default=placement_warnings.COVERAGE_FOLD,
+                   help="warn when a placed contig's coverage is at least this many times above or below its new "
+                        "bin's length-weighted mean (default %(default)g)")
+    g.add_argument("--warn-gc-z", type=float, default=placement_warnings.GC_Z,
+                   help="warn when a placed contig's GC is more than this many standard deviations from 200 windows "
+                        "of its length from the bin (default %(default)g)")
+    g.add_argument("--warn-kmer-ratio", type=float, default=placement_warnings.KMER_RATIO,
+                   help="warn when a placed contig's tetranucleotide distance to the bin is at least this multiple "
+                        "of the 99th percentile of the bin's own windows (default %(default)g)")
+    g.add_argument("--warn-max-window", type=int, default=composition.MAX_WINDOW,
+                   help="longest window for the GC and k-mer warnings (bp, default %(default)d); a contig at least "
+                        "twice this long is compared through its windows of this length")
     g.add_argument("--p-unknown", type=float, help="prior probability that an unbinned contig's genome has no bin "
                                                   "(default: estimated from the unbinned contigs)")
 
@@ -338,10 +332,9 @@ def main(argv=None):
                 redundancy_order=a.redundancy_order, unknown_prior=a.unknown_prior,
                 unknown_prior_strength=a.unknown_prior_strength, unknown_share=a.unknown_share,
                 temperature_law=a.temperature_law, evidence_temperature=a.evidence_temperature, relatives=a.relatives,
-                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, kmer_check=a.kmer_check,
-                kmer_check_exempt=a.kmer_check_exempt, kmer_check_scope=a.kmer_check_scope,
-                kmer_check_max_window=a.kmer_check_max_window, kmer_check_percentile=a.kmer_check_percentile,
-                kmer_check_margin=a.kmer_check_margin)
+                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, placement_warnings=not a.no_warnings,
+                warn_coverage_fold=a.warn_coverage_fold, warn_gc_z=a.warn_gc_z, warn_kmer_ratio=a.warn_kmer_ratio,
+                warn_max_window=a.warn_max_window)
         except InputError as e:
             # a problem with the inputs or options: the message says what; no traceback needed
             log(f"ERROR: {e}")

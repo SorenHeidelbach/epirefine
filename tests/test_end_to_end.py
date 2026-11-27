@@ -85,12 +85,11 @@ def test_decision_table_has_the_documented_columns(community, base_run):
         "contig", "length", "n_sites", "given_bin", "status", "new_bin", "p_contaminant", "methylome_difference",
         "redundancy_with_bin", "best_alternative", "p_best_alternative", "map", "p_map", "p_unknown",
         "credible_set_95", "expected_evidence", "coverage", "p_regional_foreign", "p_regional_mixed",
-        "foreign_segments", "segment_bins"]
+        "foreign_segments", "segment_bins",
+        # placement warnings (on by default; absent with --no-warnings)
+        "coverage_fold", "gc_z", "kmer_distance_ratio", "warnings"]
     section = DOCS.read_text().split("## `contig_decisions.tsv`")[1].split("### Statuses")[0]
-    # the columns of --kmer-check (and the values of kmer_check) appear only with that option
-    kmer_only = {"kmer_check", "kmer_bin", "kmer_percentile", "kmer_windows", "kmer_window_length", "kmer_contig_windows",
-                 "kmer_distance_ratio", "passed", "blocked", "not_assessable", "exempt"}
-    assert set(df.columns) == set(re.findall(r"`([a-z_0-9]+)`", section)) - {"mixed", "unknown"} - kmer_only
+    assert set(df.columns) == set(re.findall(r"`([a-z_0-9]+)`", section)) - {"mixed", "unknown"}
     assert df["contig"].to_list() == sorted(community.seqs)  # one row per contig of the assembly
     assert dict(zip(df["contig"], df["length"])) == {c: len(s) for c, s in community.seqs.items()}
     assert dict(zip(df["contig"], df["given_bin"])) == {c: community.given.get(c, "") for c in community.seqs}

@@ -36,9 +36,6 @@ CONFIDENCE = ((0.95, "high_confidence"), (0.8, "medium_confidence"), (0.5, "low_
 # include_contigs.tsv, column confidence: the candidate reached the inclusion threshold but the bin already
 # holds its sequence (redundancy check), so it was not added
 DROPPED_REDUNDANT = "dropped_redundant"
-# include_contigs.tsv, column confidence: the candidate reached the inclusion threshold but its tetranucleotide
-# composition is far from the bin's (k-mer check, --kmer-check), so it was not added
-DROPPED_KMER = "dropped_kmer_mismatch"
 
 
 def em_weight(l_in: np.ndarray, l_out: np.ndarray, a: float = 1.0, b: float = 1.0, iters: int = 500,
@@ -303,10 +300,12 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
                   redundancy: np.ndarray | None = None, evidence: np.ndarray | None = None, min_evidence: float = 3.0,
                   coverage: np.ndarray | None = None, low_coverage: np.ndarray | None = None,
                   too_short: np.ndarray | None = None, regional: dict | None = None, withhold_candidates: bool = False,
-                  kmer: dict | None = None):
+                  warnings: dict | None = None):
     """Nanomotif-compatible files + epirefine's per-contig decision table. withhold_candidates (the calibration
     guard fired, so the run makes no call): include_contigs.tsv is written with its header and no row, so that no
-    candidate reads as an inclusion to a tool that applies the file by its confidence labels."""
+    candidate reads as an inclusion to a tool that applies the file by its confidence labels. warnings (placement
+    warnings, placement_warnings.py): its columns are appended to the decision table; empty outside placements.
+    """
     H = len(bins)
     labels = bins + ["unknown"]
     given_lbl = np.array([bins[g] if g >= 0 else "" for g in given], dtype=object)
@@ -337,9 +336,6 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
     # contigs that reached the inclusion threshold, and their include_bin is reset to -1 afterwards
     dropped = (np.zeros(len(contigs), bool) if redundancy is None
                else ~np.isnan(redundancy) & (ref.include_bin < 0))
-    # candidates the k-mer check blocked (they passed the redundancy check, so they are not 'dropped' above)
-    kblocked = (np.zeros(len(contigs), bool) if kmer is None else kmer["status"] == "blocked")
-    dropped &= ~kblocked
     rows = []
     listed = ref.candidate & (ref.best_alt < H) & (ref.p_best_alt >= CONFIDENCE[-1][0]) & (not withhold_candidates)
     for i in np.flatnonzero(listed):
@@ -347,7 +343,7 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         # a dropped candidate is not added to any bin, so it must not read as a high-confidence inclusion
         rows.append({"contig": contigs[i], "bin": given_lbl[i] or "unbinned", "assigned_bin": labels[ref.best_alt[i]],
                      "method": "epirefine", "prob": p, "mean_prob": p,
-                     "confidence": DROPPED_REDUNDANT if dropped[i] else DROPPED_KMER if kblocked[i] else confidence(p)})
+                     "confidence": DROPPED_REDUNDANT if dropped[i] else confidence(p)})
     pl.DataFrame(rows, schema={"contig": pl.Utf8, "bin": pl.Utf8, "assigned_bin": pl.Utf8, "method": pl.Utf8,
                                "prob": pl.Float64, "mean_prob": pl.Float64, "confidence": pl.Utf8}).sort(
         "confidence", "contig").write_csv(out / "include_contigs.tsv", separator="\t", float_precision=4)
@@ -364,9 +360,6 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
     # an unbinned contig whose inclusion was dropped by the redundancy check. A flagged binned contig whose
     # move was dropped stays "contaminant": it is removed from its bin and listed in bin_contamination.tsv
     status[dropped & (given < 0)] = "redundant"
-    # an unbinned contig whose inclusion the k-mer check blocked; a flagged contig whose move it blocked stays
-    # "contaminant" (the flag stands), as with the redundancy check
-    status[kblocked & (given < 0)] = "kmer_mismatch"
     status[(ref.include_bin >= 0) & (given < 0)] = "included"
     status[(ref.include_bin >= 0) & (given >= 0)] = "moved"
     if evidence is not None:
@@ -402,11 +395,15 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         "foreign_segments": regional["segments"] if regional is not None else [""] * len(contigs),
         "segment_bins": regional["segment_bins"] if regional is not None else [""] * len(contigs),
     })
-    if kmer is not None:
-        # only with --kmer-check: the check's result per placement it saw (empty for other contigs)
-        table = table.with_columns(
-            pl.Series("kmer_check", list(kmer["status"]), pl.Utf8), pl.Series("kmer_bin", list(kmer["bin"]), pl.Utf8),
-            pl.Series("kmer_percentile", kmer["percentile"]), pl.Series("kmer_windows", kmer["windows"]),
-            pl.Series("kmer_window_length", kmer["window_length"]), pl.Series("kmer_contig_windows", kmer["contig_windows"]),
-            pl.Series("kmer_distance_ratio", kmer["distance_ratio"]))
+    if warnings is not None:
+        # placement warnings: the three magnitudes of every placement (empty where not assessable or not placed),
+        # then the warnings themselves; the Nanomotif-compatible files are unchanged
+        placed = warnings["placed"]
+
+        def col(name):
+            v = np.asarray(warnings[name], float)
+            return pl.Series(name, [float(x) if p and not np.isnan(x) else None for x, p in zip(v, placed)],
+                             pl.Float64)
+        table = table.with_columns(col("coverage_fold"), col("gc_z"), col("kmer_distance_ratio"),
+                                   pl.Series("warnings", list(warnings["warnings"]), pl.Utf8))
     table.write_csv(out / "contig_decisions.tsv", separator="\t", float_precision=4)
