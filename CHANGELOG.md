@@ -130,6 +130,16 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   are the same bits for any thread count (test against the one-thread loop). It is still computed for every
   unbinned contig: restricting it to contigs above the estimate gate would be faster but would write NaN evidence
   for the others (an option for the user, not taken).
+- **Measured, the three changes above together** (ZymoFecal, development, Nanomotif 1.3.0 motifs, seed 1,
+  calibration seed 1, 12 workers, warm site cache; one run of 4b119e0 against the stored run of 851b3c7; shared,
+  loaded machine (1-minute load 2.9 at the start against 1.2), so the times are not speed evidence): all 14 output files and the calibration folder
+  byte-identical (`params.json` differs only in run-specific entries). Main-process peak 21.09 -> 18.41 GiB, now set
+  by the calibration stage (17.9 / 18.2 GiB sampled in both runs, unchanged code). By stage, main-process peak
+  (sampled): coverage median 19.97 -> 6.34 GiB, scores 20.67 -> 14.23, evidence 20.93 -> 16.79. Summed anonymous
+  memory peak 26.12 -> 26.01 GiB (the unit tables, unchanged); cgroup peak 33.7 -> 29.4 GiB. Time: evidence step
+  339 -> 225 s; scores + unbinned prior + leave-one-out 174 -> 215 s (the temporary file); calibration, which did
+  not change, took 256 -> 328 s on the busier machine; wall 1,133 -> 1,139 s. 30 realistic development
+  communities: all 810 output files byte-identical to 851b3c7 after each of the three commits.
 - **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
   one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
   pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and
