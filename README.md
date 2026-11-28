@@ -118,7 +118,8 @@ described in [docs/outputs.md](https://github.com/SorenHeidelbach/epirefine/blob
   89.6% of the removed contigs ([benchmarks/results.tsv](https://github.com/SorenHeidelbach/epirefine/blob/main/benchmarks/results.tsv)).
   No evaluation on data held out from development has been run yet; the manuscript will report it.
 - **It declines rather than guesses.** Contigs below 10x coverage, shorter than 5 kb (the defaults since 0.13;
-  5x and 1 kb before) or without informative methylation get no call. On a complex fecal sample (a development
+  5x and 1 kb before) get no call, and so do contigs that would stay where they are when their bin cannot be told
+  from a genome without a bin (or they have too few sites; `no_methylation_evidence`, not a sign of contamination). On a complex fecal sample (a development
   sample) the 10x and 5 kb limits leave 13% of the contigs and 48% of the assembled sequence to be judged. If the calibration finds no usable temperature (it ends at the cap of
   its grid), the run makes no call at all and says so in the log.
 - **Results depend on the motif table**, and on whether unbinned genomes share a bin's methylation (their contigs
