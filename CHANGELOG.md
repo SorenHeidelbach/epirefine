@@ -70,6 +70,16 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   reader whenever it can. It now switches the reader off for the Python side.
 
 ### Changed
+- **Expected evidence against the unknown the posteriors use** (fix, contig-model review 2026-11-27). E
+  (`expected_evidence`) was measured against the bins' community draw while, since `--unknown-prior unbinned`, the
+  posteriors use the unbinned-genome model; it is now measured against that model. For unbinned contigs E at the best
+  bin describes that bin, not the contig: the reverse direction (the unknown over the best bin, had the sites come
+  from the unknown genome; the expectation is taken over the unknown's two states per group, unmethylated and
+  methylated, weighted by its methylated share, not at its mean level, which lies between the states) is added as
+  `expected_evidence_reverse`, and an unbinned contig is
+  `no_methylation_evidence` only when both are below `--min-evidence`. Only `kept` / `unbinned` statuses can change;
+  no flag, move, inclusion or estimate depends on it. Measured effect: dev log
+  `design/calibration_corrections_2026-11-27.md`.
 - **Behaviour change that changes results: `--strand-sites groups` is the default (no half-sites)** (user ruling of
   2026-11-27, "1. Yes" to "Make 'no half-sites' the default?"). Up to 0.12.0 the two strands of every occurrence of a
   palindrome or complement pair were summed (`sum`); now they are summed only when both strands' bases are sites of

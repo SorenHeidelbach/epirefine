@@ -43,7 +43,8 @@ One row per contig of the assembly.
 | `map`, `p_map` | the most probable explanation overall (own bin, another bin or `unknown`) and its probability |
 | `p_unknown` | probability that the contig comes from a genome without a bin |
 | `credible_set_95` | the smallest set of bins (and `unknown`) that together hold 95% of the probability; one entry = a clear answer, several = methylation cannot decide between them |
-| `expected_evidence` | how much methylation evidence (nats) the contig is expected to carry for its bin (its input bin; for an unbinned contig, its best-scoring bin) against a random genome of the community, computed from its sites and read counts only and divided by the run's temperature; below `--min-evidence` (3), a contig that would be kept or unbinned gets no call (status no_methylation_evidence) |
+| `expected_evidence` | how much methylation evidence (nats) the contig is expected to carry for its bin (its input bin; for an unbinned contig, its best-scoring bin) against the genome without a bin as the posteriors model it (`--unknown-prior`), computed from its sites and read counts only and divided by the run's temperature; below `--min-evidence` (3), a contig that would be kept gets no call (status no_methylation_evidence) |
+| `expected_evidence_reverse` | unbinned contigs: the reverse direction, the evidence (nats) for the genome without a bin over the best-scoring bin had the contig come from that genome; an unbinned contig gets no call (no_methylation_evidence) only when both this and `expected_evidence` are below `--min-evidence`; empty for binned contigs |
 | `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site ([below](#coverage-and-the-two-gates)); 0 for a contig without motif sites; below `--min-contig-coverage` (10) it gets no call |
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
@@ -64,7 +65,7 @@ One row per contig of the assembly.
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
-| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
+| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` (unbinned: also `expected_evidence_reverse`) is below `--min-evidence`, or it has no sites. It means that its bin cannot be told from the genome without a bin that the posteriors use, or that it has too few sites; it is not a sign of contamination. Set last, after every flag and inclusion: it never changes a bin, and a flag, move or inclusion with a low `expected_evidence` stays a call | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
 | `too_short` | shorter than `--min-contig-length` (5 kb; 1 kb up to 0.12): no call | binned: yes, unchanged |
 

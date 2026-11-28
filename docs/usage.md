@@ -48,7 +48,7 @@ where the evaluations report them. Most users only set the inputs, `--out` and `
 | `--min-contig-length` | 5000 | Call gate. Shorter contigs get no call (status `too_short`). Up to 0.12 the default was 1000. 0 judges all. |
 | `--estimate-min-coverage` | 5 | Estimate gate. Which contigs the model learns from: the calibration pieces (cut from binned contigs at this coverage), the unbinned-genome prior, the unknown share, the contamination rate. Contigs between this and `--min-contig-coverage` are used by these estimates but get no call. Default: 5, or `--min-contig-coverage` if that is lower. |
 | `--estimate-min-length` | 1000 | Estimate gate for length (bp). Default: 1000, or `--min-contig-length` if that is lower. |
-| `--min-evidence` | 3.0 | Contigs whose expected methylation evidence (in nats) is below this get status `no_methylation_evidence`: they carry too little methylation to tell bins apart. |
+| `--min-evidence` | 3.0 | A contig that would be `kept` (or stay `unbinned`) gets status `no_methylation_evidence` when its expected methylation evidence (nats, divided by the temperature) for its bin against the genome without a bin that the posteriors use is below this; for an unbinned contig, when both directions are below it. It means: its bin cannot be told from a genome without a bin, or it has too few sites. It is a label, not a sign of contamination: the contig stays in its bin, an unbinned one stays unbinned. Flags, moves and inclusions never read it, so a call with low evidence stays a call. |
 | `--min-cov` | 1 | Motif sites with fewer reads than this are ignored. |
 
 ## Motifs
