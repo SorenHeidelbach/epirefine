@@ -90,11 +90,13 @@ Raw evidence is too confident, because sites on a contig are not independent (ne
 methylation varies a little along a genome). EpiRefine calibrates it on the sample itself: it cuts pieces of 2-100 kb
 from binned contigs, scores each as if it were unbinned (with the piece removed from its bin), and also with its bin
 removed, where the right answer is "no bin". It then chooses the **temperature**, a single factor that divides all
-evidence, that makes these known answers come out with honest probabilities on average. On a fecal development
+evidence, that makes these known answers come out with calibrated probabilities on average. The probabilities are
+calibrated on these pieces of binned genomes, not on contigs of genomes without a bin. On a fecal development
 sample the temperature was 5.0 (Nanomotif 1.1.3 motif table; 5.02 with the 1.3.0 table and version 0.12), so 100 nats of raw evidence count as 20. The
 temperature that would fit each piece length alone rises with length (there from 2.7 at 2 kb to 14.7 at 500 kb), so
 one temperature leaves very long contigs overconfident. The temperature is chosen from a grid of 31 values between
-0.2 and 20, each about 17% above the one before, and is never below 1 (the pieces are easier to place than real
+0.2 and 20, each about 17% above the one before. Unless `--allow-sharpening` is given, it is at least 1.082, the
+lowest grid value at or above 1 (the pieces are easier to place than real
 unbinned contigs, so they can show that the evidence is too confident, but not that it is too timid). The
 calibration results are in `calibration/`.
 
@@ -120,7 +122,7 @@ contaminants from the binned contigs. Then:
 | Decision | When |
 |---|---|
 | **Flagged** (`contaminant`) | P(not its bin) ≥ 0.5, and in at least one motif group the contig's 95% interval for its methylated fraction lies ≥ 0.4 from the bin's |
-| **Moved** | flagged, and one other bin has P ≥ 0.9 |
+| **Moved** | flagged, and one other bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Included** | unbinned, and one bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin |
 | **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or, for a contig that would be kept or stay unbinned, its bin cannot be told from a genome without a bin, or it has too few sites (`no_methylation_evidence`) |
@@ -162,7 +164,7 @@ stretches are reported (`foreign_segments`). Nothing is split.
 - **The temperature moves in steps** of about 17%, and the number of inclusions can move with it: when the
   calibration bins of a fecal development sample were resampled, about one resample in six moved by one step, and
   its inclusions by about 17%.
-- **Bins without methylation** match every unmethylated contig; inclusions into them need P ≥ 0.95.
+- **Bins without methylation** match every unmethylated contig; inclusions and moves into them need P ≥ 0.95.
 - **Mobile elements methylated unlike their host**, such as phages with their own methyltransferases or high-copy
   plasmids that are partly unmethylated, are left unbinned rather than placed with their host when unbinned, and can
   be flagged as contaminants when binned (on the fecal sample, 4 of the 8 binned plasmids and viruses with a

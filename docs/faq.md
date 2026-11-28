@@ -111,7 +111,7 @@ include the contig. Bins that look alike are listed in `calibration/lookalikes.t
 
 A bin in which no listed motif is methylated (`no_methylation_detected` in `bin_evidence.tsv`) matches every contig
 without methylation at the listed motifs, including contigs of genomes whose motifs Nanomotif never saw. Inclusions
-into such bins therefore need probability ≥ 0.95 (`--include-threshold-unmethylated`).
+and moves into such bins therefore need probability ≥ 0.95 (`--include-threshold-unmethylated`).
 
 ### Why was this contig flagged?
 
@@ -161,7 +161,7 @@ unchanged. Things to keep in mind:
   neither did the no calls. A no call never changes a bin: the status is written last, and flags, inclusions and
   the refined bins do not depend on it.
 - **A calibration that ends at the temperature cap gives no calls.** The temperature is fitted on pieces cut from
-  the bins (a grid from 0.2 to 20; never below 1). If it ends at the cap of 20, no tempering made the pieces
+  the bins (a grid from 0.2 to 20; at least 1.082, the lowest grid value at or above 1, unless `--allow-sharpening`). If it ends at the cap of 20, no tempering made the pieces
   predictable, and the fit says nothing about how far the scores can be trusted. EpiRefine then makes no call at all
   (no flag, inclusion or move; the posteriors are still written, for inspection only), says so in one log line
 

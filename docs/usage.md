@@ -1,6 +1,6 @@
 # Options
 
-All options of `epirefine run` (version 0.12.0), grouped by what they control, then `epirefine cache` and
+All options of `epirefine run` (version 0.13.0), grouped by what they control, then `epirefine cache` and
 `epirefine rerun`. The defaults were chosen during development, on
 monoculture benchmarks with known truth and on one fecal sample with Hi-C (ZymoFecal). Several thresholds (the 0.4
 methylome difference, the 0.9 inclusion threshold, the 5x estimate gate) were set on that fecal sample, so its Hi-C
@@ -46,7 +46,7 @@ where the evaluations report them. Most users only set the inputs, `--out` and `
 |---|---|---|
 | `--min-contig-coverage` | 10 | Call gate. Contigs whose coverage in this sample (the median of the valid calls per motif site, both strands summed at sites of palindromic motifs; see [outputs.md](outputs.md#coverage-and-the-two-gates)) is below this get no call (status `low_coverage`). Up to 0.12 the default was 5. On a fecal development sample, Hi-C confirmed about a quarter of the flags below 5x (12 of 46). 0 judges all. |
 | `--min-contig-length` | 5000 | Call gate. Shorter contigs get no call (status `too_short`). Up to 0.12 the default was 1000. 0 judges all. |
-| `--estimate-min-coverage` | 5 | Estimate gate. Which contigs the model learns from: the calibration pieces (cut from binned contigs at this coverage), the unbinned-genome prior, the unknown share, the contamination rate. Contigs between this and `--min-contig-coverage` are used by these estimates but get no call. Default: 5, or `--min-contig-coverage` if that is lower. |
+| `--estimate-min-coverage` | 5 | Estimate gate. Which contigs feed the estimates made from single contigs: the calibration pieces (cut from binned contigs at this coverage), the unbinned-genome prior, the unknown share, the contamination rate, the regional model of long binned contigs. The bin profiles, the caller fit and the motif-group weights use every binned contig, whatever its coverage and length. Contigs between this and `--min-contig-coverage` are used by these estimates but get no call. Default: 5, or `--min-contig-coverage` if that is lower. |
 | `--estimate-min-length` | 1000 | Estimate gate for length (bp). Default: 1000, or `--min-contig-length` if that is lower. |
 | `--min-evidence` | 3.0 | A contig that would be `kept` (or stay `unbinned`) gets status `no_methylation_evidence` when its expected methylation evidence (nats, divided by the temperature) for its bin against the genome without a bin that the posteriors use is below this; for an unbinned contig, when both directions are below it. It means: its bin cannot be told from a genome without a bin, or it has too few sites. It is a label, not a sign of contamination: the contig stays in its bin, an unbinned one stays unbinned. Flags, moves and inclusions never read it, so a call with low evidence stays a call. |
 | `--min-cov` | 1 | Motif sites with fewer reads than this are ignored. |
@@ -88,7 +88,7 @@ estimates. Leave them unset unless you are testing the model.
 | `--temperature-law` | `grid` | Experimental. `sites`: a temperature that grows smoothly with a contig's number of motif sites (log T = a + b log(sites / 1000), b between 0 and 1, T at least 1.082) instead of one temperature from the grid. |
 | `--evidence-temperature` | `median` | Experimental. With `--temperature-law sites`, `contig` divides each contig's methylation evidence by its own temperature instead of the median one. |
 | `--frag-lengths` | `2000,5000,10000,20000,50000,100000` | Lengths of the calibration pieces in bp, comma-separated. |
-| `--frag-budget` | 6000 | Total number of calibration pieces, spread over bins and lengths. |
+| `--frag-budget` | 6000 | A target, not a total: the pieces per bin and length are this divided by (number of bins x number of lengths), rounded, at least 1 and at most `--frags-per-bin`. With many bins the total is above it (one piece per bin and length at least); with few bins, or bins too short for the longer pieces, below it. |
 | `--frags-per-bin` | 30 | At most this many pieces per bin and length. |
 | `--contam-eps` | 0.05 | Prior share of foreign pieces in a bin when building its fingerprint (0 = trust every piece; the regional model for long contigs is then off too, and the log says so; must be below 1). |
 | `--unknown-prior` | `unbinned` | How often a genome without a bin is assumed to carry each motif: as often as the unbinned contigs do (`unbinned`, default since the version after 0.12.0), or as often as the bins do (`bins`, the default up to 0.12.0). With `bins`, a contig of an unbinned genome whose own motifs are not in the motif table fits a bin with no or few motifs better than it fits "a genome without a bin", and was placed there. On 15 development communities built from isolates, `unbinned` cut wrong placements of such contigs from 599 to 14 and put back fewer missing contigs (518 to 416 of 657; most of the loss in bins with little methylation); see the changelog. Not tested on held-out data. |

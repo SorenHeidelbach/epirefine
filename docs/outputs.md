@@ -65,7 +65,7 @@ One row per contig of the assembly.
 |---|---|---|
 | `kept` | binned; its methylation fits its bin | yes, in its bin |
 | `contaminant` | binned; its methylation contradicts its bin (`p_contaminant` ≥ 0.5 and a clear difference in at least one motif group). Also a contaminant that fitted another bin but was not moved there because that bin already holds its sequence (`redundancy_with_bin` ≥ 0.3) | no |
-| `moved` | a contaminant whose best alternative bin has probability ≥ 0.9 | yes, in that bin |
+| `moved` | a contaminant whose best alternative bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `mixed` | a long binned contig that is partly its bin's and partly another genome's; nothing is split | yes, in its bin |
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
@@ -76,8 +76,9 @@ One row per contig of the assembly.
 | `too_short` | shorter than `--min-contig-length` (5 kb; 1 kb up to 0.12): no call | binned: yes, unchanged |
 
 `low_coverage` and `too_short` contigs get no call and no `p_contaminant`. Those at or above the estimate gate
-(`--estimate-min-coverage` 5 and `--estimate-min-length` 1 kb) still enter the estimates (unknown share, contamination
-rate, unbinned-genome prior, calibration pieces); those below it take no part in any estimate. `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
+(`--estimate-min-coverage` 5 and `--estimate-min-length` 1 kb) still enter the estimates made from single contigs
+(unknown share, contamination rate, unbinned-genome prior, calibration pieces); those below it do not. Binned contigs
+of any coverage and length still enter the bin profiles, the caller fit and the motif-group weights ([below](#coverage-and-the-two-gates)). `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
 
 ### Placement warnings
 
@@ -121,8 +122,13 @@ How each is measured:
 
 Two gates use `coverage` and length. The call gate (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp; since
 0.13) decides which contigs may get a call. The estimate gate (`--estimate-min-coverage` 5, `--estimate-min-length`
-1,000 bp; the single gate of 0.12) decides which contigs the model learns from. Raising the call gate therefore
-removes calls but does not change the unknown share, the contamination rate, the temperature or any other estimate.
+1,000 bp; the single gate of 0.12) decides which contigs feed the estimates made from single contigs: the
+calibration pieces (cut only from binned contigs at or above its coverage), the unknown share (unbinned contigs),
+the contamination rate (binned contigs), the unbinned-genome prior (unbinned contigs) and the regional model of long
+binned contigs (coverage only). It does not apply to the bin profiles, the caller-noise fit (`detection_model.tsv`)
+or the motif-group weights (`group_weights.tsv`): these use every binned contig, whatever its coverage and length.
+The motif noise filter uses the binned contigs of at least 10x. Raising the call gate therefore removes calls but does
+not change the unknown share, the contamination rate, the temperature or any other estimate.
 Coverage is the contig's own coverage in the sample that is run (no thinning, no genome-level value), counted as below.
 
 `coverage`, `--min-contig-coverage` and `--estimate-min-coverage` count valid calls per motif site, not read depth. For each motif site the

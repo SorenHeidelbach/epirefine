@@ -155,7 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "least one binned contig must be as long as the shortest")
     g.add_argument("--frags-per-bin", type=int, default=30, help="cap on calibration fragments per bin and length")
     g.add_argument("--frag-budget", type=int, default=6000,
-                   help="total calibration fragments; spread over bins and lengths (at most --frags-per-bin each)")
+                   help="target number of calibration fragments, not a total: per bin and length, this divided by (bins x "
+                        "lengths), rounded, at least 1 and at most --frags-per-bin; the total is above it with many bins "
+                        "and below it with few bins or short bins")
     g.add_argument("--contam-eps", type=float, default=0.05,
                    help="prior share of foreign chunks in a bin, used to keep contaminants out of the bin profiles "
                         "(0 = no such down-weighting and no regional model; must be below 1)")
