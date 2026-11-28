@@ -170,9 +170,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="contig intervals of the methylome-difference gate from unweighted site likelihoods")
     g.add_argument("--eps-gated", action="store_true",
                    help="estimate the contamination rate only from contigs that pass the methylome-difference gate")
-    g.add_argument("--unknown-prior", choices=["unbinned", "bins"], default="bins",
-                   help="an unbinned genome's state in each motif group is drawn at the frequency seen among the unbinned "
-                        "contigs, or among the bins (0.10.x)")
+    g.add_argument("--unknown-prior", choices=["unbinned", "bins"], default="unbinned",
+                   help="a genome without a bin carries each motif group at the frequency seen among the unbinned "
+                        "contigs (default), or among the bins (`bins`: the default up to 0.12.0)")
     g.add_argument("--unknown-prior-strength", type=float, default=5.0,
                    help="with --unknown-prior unbinned: pseudo-contigs at the bins' frequency per motif group")
     g.add_argument("--two-state-warning", type=float, default=0.2,

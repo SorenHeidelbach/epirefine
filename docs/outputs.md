@@ -13,7 +13,7 @@ Everything EpiRefine writes into `--out`. For most uses you need only the first 
 | [`host_chunk_outliers.tsv`](#diagnostics) | Pieces of binned contigs that look foreign to their bin. |
 | [`calibration/`](#the-calibration-folder) | Eleven tables on the calibration of the probabilities. |
 | [`params.json`](#paramsjson) | What the run was made with and what it fitted. |
-| [`unbinned_prior.tsv`](#outputs-of-non-default-options) | Only with `--unknown-prior unbinned`. |
+| [`unbinned_prior.tsv`](#unbinned_priortsv) | How often each motif group is methylated among the unbinned contigs: the model of a genome without a bin (not written with `--unknown-prior bins`). |
 | `cache/` | The site cache, reused by reruns (see `--cache-dir`). `manifest.json` holds its key (`inputs`), its part files (`parts`), `format` (2 since 0.12; missing in older caches) and `fingerprints` of the assembly and the pileup; `.lock` is the lock file runs share. |
 
 All tables are tab-separated with a header. Empty text fields are written as `""`, missing numbers as `NaN`, and
@@ -269,9 +269,9 @@ variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_
   the decisions use: `fired` when the law's temperature at 1,000 sites is at the upper bound of its search,
   `temperature` is that value and `cap` 100. See the FAQ, "Known limitations".
 
-## Outputs of non-default options
+## `unbinned_prior.tsv`
 
-- **`unbinned_prior.tsv`** (with `--unknown-prior unbinned`): per motif group (`group`, `motifs`), how often it is
-  methylated among the bins (`methylated_among_bins`) and among the unbinned contigs that get a decision
-  (`methylated_among_unbinned`), and how many of those unbinned contigs have sites in the group
-  (`unbinned_contigs_with_sites`).
+The model of a genome without a bin (default `--unknown-prior unbinned`; not written with `--unknown-prior bins`):
+per motif group (`group`, `motifs`), how often it is methylated among the bins (`methylated_among_bins`) and among the
+unbinned contigs that get a decision (`methylated_among_unbinned`, with `--unknown-prior-strength` pseudo-contigs at
+the bins' frequency), and how many of those unbinned contigs have sites in the group (`unbinned_contigs_with_sites`).

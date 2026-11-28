@@ -288,7 +288,22 @@ S^U_u = \sum_m \log \sum_g e^{L'_{umg}}\, \pi_{mg} .
 $$
 
 A contig whose methylation is unlike every bin, but plausible for a genome of this community, scores higher here
-than under any bin. This is the only unknown model used for decisions since 0.12 (§7.7). An alternative model, in
+than under any bin. This is the only unknown model used for decisions since 0.12 (§7.7).
+
+**Where $\pi$ comes from (`--unknown-prior`).** Up to 0.12.0 the draw used the bins' own spread, $\pi_{m\cdot}$
+estimated from the bins (`bins`). Since the version after 0.12.0 the default is `unbinned`: per group, the state
+probabilities of the draw are re-estimated from the unbinned contigs that get a decision (an EM over their marginal
+group terms, with `--unknown-prior-strength` = 5 pseudo-contigs at the bins' frequency; `model.unbinned_state_frequencies`).
+Reason (development data, `proposals/2026-11-25/unknown_share_diagnosis.md`): Nanomotif finds motifs on the bins, so
+an unbinned genome's own motifs are mostly not in the table. At the listed motifs it looks unmethylated, or carries
+only a motif one bin also has. Under the bins' rates every absent listed motif then adds a little evidence for a bin
+that lacks it too, so a methylation-poor bin absorbs the genome's contigs, and the EM share of unknown genomes falls
+far below the truth (median 0.30 against 0.82 in nine of thirty development communities). With the rates from the
+unbinned contigs an absent motif is common among the unknown genomes and costs nothing. The calibration pieces are
+still scored with the bins' rates (the change acts after the calibration: the temperature is unchanged), and the
+unknown share is estimated on the rescored $S^U$. Cost: missing contigs of bins with little methylation, which were
+placed only on the absence of the other bins' motifs, are put back less often. A genome without a bin whose listed
+methylation copies a bin's is still placed into that bin (known limitation). An alternative model, in
 which an unknown genome can also be an unbinned *relative* of a bin (each group's level taken from that bin with
 probability $1 - \eta$ and from the community otherwise, mixed with the community draw at weight $\lambda$), is
 fitted during calibration only to compute the relatives statistic (§7.7).

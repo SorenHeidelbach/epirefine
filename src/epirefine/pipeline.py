@@ -407,7 +407,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         regional_leave_out="chunk", regional_withdraw="vs_foreign",
         regional_tempered=False, gate_leave_out="none", gate_unweighted=False, eps_gated=False,
         redundancy_order="independent", two_state_warning=0.2,
-        unknown_prior="bins", unknown_prior_strength=5.0, siteless_bin_guard=False, unknown_share=None,
+        unknown_prior="unbinned", unknown_prior_strength=5.0, siteless_bin_guard=False, unknown_share=None,
         temperature_law="grid", evidence_temperature="median", relatives=None, calibration_seed=None,
         temp_dir=None, tables_in_memory=False):
     """The calibration is that of 0.10 with the relatives test resampled over bins (0.11.1); the options that

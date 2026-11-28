@@ -61,9 +61,11 @@ It is built from the bin's contigs cut into 50 kb pieces. Bins are themselves co
 checked against the rest of its bin, and pieces that do not fit are down-weighted. When a binned contig is judged,
 its own pieces are left out of its bin's fingerprint.
 
-EpiRefine also learns, per motif group, how methylated fractions are spread across all bins of the sample (the
-**community**). This is the description of "a genome without a bin": a contig from an unbinned genome has unknown
-methylation, which looks like a random draw from the community.
+EpiRefine also describes "a genome without a bin": a contig from an unbinned genome has unknown methylation, drawn
+motif group by motif group. How often such a genome methylates each motif group is estimated from the unbinned
+contigs themselves (`unbinned_prior.tsv`), not from the bins: the motif table lists only the bins' motifs, so most
+unbinned genomes carry few of them, and a contig lacking every listed motif is then no evidence for a bin that lacks
+them too. (Up to 0.12.0 the rates came from the bins, `--unknown-prior bins`.)
 
 ## 5. Evidence
 

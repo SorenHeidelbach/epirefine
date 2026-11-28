@@ -1,9 +1,9 @@
 """The docs stay in step with the code: every option of the command line is in docs/usage.md, and every file,
 column and params.json key of a default run is named in docs/outputs.md (in backticks).
 
-Outputs that only some options write (unbinned_prior.tsv with --unknown-prior unbinned, the temperature_by_sites
-law with --temperature-law sites) are documented too, but are not run here; the P3 note in the dev log lists the
-check that covered them.
+Outputs that only some options write (the temperature_by_sites law with --temperature-law sites) are documented
+too, but are not run here; the P3 note in the dev log lists the check that covered them. unbinned_prior.tsv is
+written by default (--unknown-prior unbinned) and is checked here.
 """
 import argparse
 import json

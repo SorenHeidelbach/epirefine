@@ -3,6 +3,30 @@
 Versions follow semantic versioning (see `CLAUDE.md`). Each entry lists what changed and its measured
 effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the dev log).
 
+## Unreleased
+
+### Changed
+- **Method: a genome without a bin carries the motifs as often as the unbinned contigs do (`--unknown-prior unbinned`
+  is the new default).** Up to 0.12.0 "a genome without a bin" was a random draw at the motif rates of the bins. Its
+  own motifs are mostly not in the motif table (Nanomotif sees only the bins), so its contigs look unmethylated at the
+  listed motifs and fit a bin with no or few motifs better than the draw: they were placed into that bin, and the
+  share of unknown genomes was underestimated. Now the draw's rate per motif group is estimated from the unbinned
+  contigs that get a decision (5 pseudo-contigs at the bins' rate, `--unknown-prior-strength`). The old model stays
+  available as `--unknown-prior bins`. Not changed: flags (identical on the development communities measured so
+  far), the calibration and its temperature (the change acts after the calibration; the calibration pieces are still
+  scored with the bins' rates), the calibration guard, the 0.95 inclusion threshold for bins without detected
+  methylation. `unbinned_prior.tsv` is now written on every run (not with `bins`); `params.json` records
+  `unknown_prior`. Memory: the scoring step now reads every contig's row of the contig table (the path that
+  `--unknown-prior unbinned` always used); the ZymoFecal peak is reported with the benchmark rows.
+- Benchmark effect (development data; the full measurement and its report are in the dev log, D124): on 15 of the 30
+  development communities built from isolates, wrong placements 599 -> 14 (placement precision 54.4% -> 97.7%) and
+  missing contigs put back 518 -> 416 of 657, most of the loss in bins with little methylation; monoculture training
+  suite at seed 1: put back 89.55% -> 81.83%, wrongly placed 2.0 -> 1.67 per scenario, flags identical. These
+  numbers are from screening runs and are replaced by the measurement of this branch before a release.
+- Tests: the golden snapshot is regenerated for the new default (no label changes on the synthetic community;
+  probabilities move by up to 0.004, `p_unknown` 0.4176 -> 0.4171); the pin of option E on the sister community
+  (`tests/data/sisters_e_*`) is now checked on a run with `--unknown-prior bins`, the prior it was written with.
+
 ## 0.12.0 (2026-11-14): Breaking: one unknown-genome model by default (option E), options that lost removed; compiled kernels in the wheels
 
 **Breaking.** The default model changed (the unknown-model switch is gone: option E, see Changed) and the options
