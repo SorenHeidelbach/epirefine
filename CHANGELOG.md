@@ -108,6 +108,17 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   the two it disagreed with carry the GC and k-mer warnings.
 
 ### Performance
+- **Scoring in batches under the unbinned prior** (memory regression of 0.13.0, design note
+  `memory_regression_0.13.0_2026-11-28.md`, option 1). `--unknown-prior unbinned` switched batched scoring off: the
+  whole contig table was read and a second full copy (every contig's marginal rows, `Lp`) was built and kept to the
+  end of the run, though only the unbinned prior (one row at a time) and the leave-one-out scores (binned contigs)
+  read it. Now the unbinned prior's per-row terms are computed in each batch and only the binned contigs' rows are
+  kept. The arithmetic of every row is unchanged: the community terms of a large table are BLAS products over all
+  contigs at once, whose last bits depend on how BLAS splits the rows over its threads, so the batches write their
+  marginal rows to a temporary file in the temp folder (group by group) and those products still run over all
+  contigs; the temp folder needs about one more contig-table size during the scores step (if it cannot be written
+  the old path runs). Tables of at most 8,192 contigs are scored at once as before. Output files byte-identical:
+  tests for batch sizes 2,048/4,096 (model) and 16/32/48 (pipeline, one and three workers) against the old path.
 - **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
   one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
   pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and

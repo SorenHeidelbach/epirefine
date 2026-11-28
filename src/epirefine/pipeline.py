@@ -823,13 +823,14 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
 
     # score every contig against every bin; binned contigs leave-one-out, so their own bin's profile
     # is built without them
-    # (their Lp rows are the only ones the leave-one-out scores read: the rest is not kept, unless the unbinned
-    # prior reads the unbinned contigs' rows)
-    all_lp_rows = unknown_prior == "unbinned"
+    # (their Lp rows are the only ones the leave-one-out scores read: the rest is not kept. The unbinned prior reads
+    # every contig's state terms, which the scoring computes row by row as it goes (state_terms): it used to
+    # keep every contig's Lp row to the end of the run instead, 2 x the contig tables at the peak)
     unknown_prof = None   # the unknown hypothesis of the expected evidence: None = the community draw (log_pi)
     unknown_states = None  # the same as (l_off, l_on, c) for the reverse direction; None = the community draw's
     c_unb = None          # the unbinned-genome model's methylated share per group (--unknown-prior unbinned)
-    sc = model.score(L_t, lp_rows=None if all_lp_rows else [i for i, c in enumerate(targets) if c in host_set])
+    sc = model.score(L_t, lp_rows=[i for i, c in enumerate(targets) if c in host_set],
+                     state_terms=unknown_prior == "unbinned", spill_dir=None if tables_in_memory else tmp)
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
         # the unbinned-genome model draws each motif group's state at the frequency seen among the unbinned
@@ -851,6 +852,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _log(f"unbinned-genome prior from {int(ub.sum())} unbinned contigs: methylated share per group "
              f"median {np.median(c_unb):.3f} (among bins {np.median(q_bins):.3f})")
         del off, on
+        sc.off = sc.on = None
     elif unknown_prior != "bins":
         raise ValueError(f"unknown unknown_prior {unknown_prior!r}")
     # each contig's methylated fraction per group with its 95% interval (for the effect-size gate below). Group

@@ -524,33 +524,44 @@ def group_scores(Lp: np.ndarray, log_prof: np.ndarray) -> np.ndarray:
     """A[u, h, m] = log sum_g exp(Lp[u, m, g] + log_prof[h, m, g])."""
     U, M, G = Lp.shape
     A = np.empty((U, log_prof.shape[0], M))
-    if log_prof.shape[0] == 1 and U * M * G >= 1_000_000:
-        # one profile (the community prior): _group_term's steps for a few groups at a time over all units, the
-        # products as one stacked matmul whose items are the [units, G] x [G, 1] products of the group-by-group loop
-        # (the same BLAS call on the same operands: the same bits; the loop's 710 small calls per scoring and their
-        # element-wise steps took 33 s over a ZymoFecal run)
-        b = log_prof[0]                                       # [M, G]
-        bm = b.max(1, keepdims=True)                          # [M, 1]
-        eb = _profile_exp(b)[:, :, None]                      # [M, G, 1]
-        k = max(1, (32 << 20) // max(1, U * G * 8))           # groups per step: about 32 MB of exponentials
-
-        def groups(sl):
-            for m0 in range(sl.start, sl.stop, k):
-                ms = slice(m0, min(m0 + k, sl.stop))
-                a = Lp[:, ms, :]                              # [U, k, G]
-                am = a.max(2, keepdims=True)
-                e = np.empty((ms.stop - m0, U, G))
-                e[...] = np.exp(a - am).transpose(1, 0, 2)    # (float32 exp, as _group_term)
-                q = np.matmul(e, eb[ms])[:, :, 0].T           # [U, k]
-                np.log(np.maximum(q, 1e-300, out=q), out=q)
-                q += am[:, :, 0]
-                q += bm[ms, 0]
-                A[:, 0, ms] = q
-        _on_threads(groups, M)
+    if log_prof.shape[0] == 1 and U * M * G >= COMMUNITY_PRODUCT_MIN:
+        _community_group_scores(lambda ms: Lp[:, ms, :], U, M, G, log_prof[0], A[:, 0, :])
         return A
     for m in range(M):
         A[:, :, m] = _group_term(Lp[:, m, :], log_prof[:, m, :])
     return A
+
+
+COMMUNITY_PRODUCT_MIN = 1_000_000  # unit x group x grid cells from which group_scores takes _community_group_scores
+
+
+def _community_group_scores(block, U: int, M: int, G: int, b: np.ndarray, A: np.ndarray) -> None:
+    """group_scores against one profile b [M, G] (the community prior) for U * M * G >= COMMUNITY_PRODUCT_MIN, into A.
+    block(ms) returns the units' marginal tables of the groups ms as [U, k, G] (all U units: the products below
+    are BLAS products over all units at once, and a BLAS library splits such a product over its threads at
+    places that depend on the number of rows, so a unit's last bits depend on how many units are in the product;
+    FittedModel._score_spilled passes the groups of a table kept on disk).
+
+    _group_term's steps for a few groups at a time over all units, the products as one stacked matmul whose items
+    are the [units, G] x [G, 1] products of the group-by-group loop (the same BLAS call on the same operands: the
+    same bits; the loop's 710 small calls per scoring and their element-wise steps took 33 s over a ZymoFecal run)."""
+    bm = b.max(1, keepdims=True)                          # [M, 1]
+    eb = _profile_exp(b)[:, :, None]                      # [M, G, 1]
+    k = max(1, (32 << 20) // max(1, U * G * 8))           # groups per step: about 32 MB of exponentials
+
+    def groups(sl):
+        for m0 in range(sl.start, sl.stop, k):
+            ms = slice(m0, min(m0 + k, sl.stop))
+            a = block(ms)                                 # [U, k, G]
+            am = a.max(2, keepdims=True)
+            e = np.empty((ms.stop - m0, U, G))
+            e[...] = np.exp(a - am).transpose(1, 0, 2)    # (float32 exp, as _group_term)
+            q = np.matmul(e, eb[ms])[:, :, 0].T           # [U, k]
+            np.log(np.maximum(q, 1e-300, out=q), out=q)
+            q += am[:, :, 0]
+            q += bm[ms, 0]
+            A[:, ms] = q
+    _on_threads(groups, M)
 
 
 _TINY = 1e-250  # exp(log_prof - max) below this enters the products as 0 (see _profile_exp)
@@ -710,7 +721,8 @@ def _summed_scores_rows(Lp: np.ndarray, log_prof: np.ndarray, rel: tuple | None 
     return (S, R) if rel is not None else S
 
 
-def summed_scores(Lp: np.ndarray, log_prof: np.ndarray, rel: tuple | None = None, form: str | None = None):
+def summed_scores(Lp: np.ndarray, log_prof: np.ndarray, rel: tuple | None = None, form: str | None = None,
+                  n_units: int | None = None):
     """S[u, h] = sum_m log P(group m of u | h): group_scores(...).sum(-1) without the [U, H, M] tensor.
 
     rel = (eta, Au[U, M]) also returns R[u, h] = sum_m log((1 - eta) P(group m | h) + eta exp(Au_um)):
@@ -726,7 +738,9 @@ def summed_scores(Lp: np.ndarray, log_prof: np.ndarray, rel: tuple | None = None
 
     form: "rows" makes the numpy row form take the call whatever its size (callers that score the units of one
     table in batches pass the form of the whole table, _score_form, so that every unit gets the same
-    arithmetic); "groups" or None let the kernel take it when the call is in its range.
+    arithmetic); "groups" or None let the kernel take it when the call is in its range. n_units: the units of
+    that whole table (default len(Lp)), for the kernel's lower limit, so that a small last batch is not scored by
+    the numpy form when the whole table would have been scored by the kernel.
 
     Up to 0.11 the numpy sums below ROWS_MIN split the groups into one block per thread, summed the blocks and
     then added the block sums: every score depended on the core count in its last bits (and that form was 3-6x
@@ -734,7 +748,7 @@ def summed_scores(Lp: np.ndarray, log_prof: np.ndarray, rel: tuple | None = None
     """
     U, M, _ = Lp.shape
     H = log_prof.shape[0]
-    rs = _rs("score_sums") if U * H * M >= 100_000 else None
+    rs = _rs("score_sums") if (U if n_units is None else n_units) * H * M >= 100_000 else None
     if rs is None or (form or _score_form(U, H, M)) == "rows":
         _count("score_sums", False)
         return _summed_scores_rows(Lp, log_prof, rel)
@@ -912,6 +926,8 @@ class Scores:
     Su_comm: np.ndarray  # [U]      community part of the unbinned-genome score
     R: np.ndarray        # [U, H]   score as an unbinned relative of each bin
     lp_rows: np.ndarray | None = None  # ascending unit indices whose Lp rows are held (None: all units)
+    off: np.ndarray | None = None  # [U, M] float32 FittedModel.state_terms' terms, when score() was asked for them
+    on: np.ndarray | None = None   # (state_terms=True: the unbinned prior reads them for every unit)
 
     def lp(self, rows):
         """Lp of unit(s) `rows` (unit indices), wherever their rows sit in the kept table."""
@@ -921,6 +937,67 @@ class Scores:
         if np.any(j >= len(self.lp_rows)) or np.any(self.lp_rows[np.minimum(j, len(self.lp_rows) - 1)] != rows):
             raise KeyError("Lp was not kept for these units (see FittedModel.score, lp_rows)")
         return self.Lp[j]
+
+
+MARGINAL_BATCH = 2048  # marginalize_unit's unit batch (FittedModel.SCORE_BATCH is a multiple of it)
+
+
+class _GroupMajorFile:
+    """A float32 table [U, M, G] in an unlinked temporary file, stored group by group ([M, U, G] order): written in
+    unit batches, read back as all units of a few groups (groups()) or as a batch of units (rows()). With pwrite and
+    preadv into fresh arrays (not a memory map, whose touched pages would count as the process's resident memory).
+    Every error is an OSError; the caller then scores all units at once instead."""
+
+    def __init__(self, directory, U: int, M: int, G: int, dtype=np.float32):
+        import shutil
+        import tempfile
+        self.U, self.M, self.G, self.dtype = U, M, G, np.dtype(dtype)
+        self._cell = G * self.dtype.itemsize  # bytes of one unit's row of one group
+        need = U * M * self._cell
+        if shutil.disk_usage(directory).free < need + (1 << 30):
+            raise OSError(f"less than {need / 1e9:.1f} GB free in {directory}")
+        self._fh = tempfile.TemporaryFile(dir=directory)
+        self._fd = self._fh.fileno()
+
+    def _write(self, a: np.ndarray, off: int) -> None:
+        buf = memoryview(np.ascontiguousarray(a, dtype=self.dtype).reshape(-1).view(np.uint8))
+        while len(buf):
+            n = os.pwrite(self._fd, buf, off)
+            buf, off = buf[n:], off + n
+
+    def _read(self, out: np.ndarray, off: int) -> np.ndarray:
+        buf = memoryview(out.reshape(-1).view(np.uint8))
+        while len(buf):
+            n = os.preadv(self._fd, [buf], off)
+            if n == 0:
+                raise OSError(f"short read from the temporary score-table file at byte {off}")
+            buf, off = buf[n:], off + n
+        return out
+
+    def write(self, s: int, Lp: np.ndarray) -> None:
+        """Rows s .. s + len(Lp) of every group."""
+        for m in range(self.M):
+            self._write(Lp[:, m, :], (m * self.U + s) * self._cell)
+
+    def finish(self) -> None:
+        """All rows written: write them back (a failed write-back is reported here, before anything is read)."""
+        (os.fdatasync if hasattr(os, "fdatasync") else os.fsync)(self._fd)
+
+    def groups(self, ms: slice) -> np.ndarray:
+        """All units' rows of groups ms, as a [U, k, G] view of a fresh [k, U, G] array."""
+        out = np.empty((ms.stop - ms.start, self.U, self.G), self.dtype)
+        return self._read(out, ms.start * self.U * self._cell).transpose(1, 0, 2)
+
+    def rows(self, s: int, e: int) -> np.ndarray:
+        """Units s .. e of every group, as a fresh C-ordered [e - s, M, G] array."""
+        out = np.empty((e - s, self.M, self.G), self.dtype)
+        tmp = np.empty((e - s, self.G), self.dtype)
+        for m in range(self.M):
+            out[:, m, :] = self._read(tmp, (m * self.U + s) * self._cell)
+        return out
+
+    def close(self) -> None:
+        self._fh.close()
 
 
 class FittedModel:
@@ -1107,24 +1184,44 @@ class FittedModel:
     def set_unknown_params(self, eta: float | None, lam: float):
         self.eta, self.lam = eta, lam
 
-    def score(self, L_units, lp_rows=None) -> Scores:
+    def score(self, L_units, lp_rows=None, state_terms: bool = False, spill_dir=None) -> Scores:
         """Scores of every unit. lp_rows: ascending unit indices whose Lp rows the result keeps (for
         loo_rescore and host_terms); None keeps all. The pipeline keeps the binned contigs only: Lp of
         all targets is a second copy of their likelihood tables (18.8 GB for 80,526 contigs x 913
         groups), read afterwards for the leave-one-out scores of binned contigs and nothing else.
+
+        state_terms: also return state_terms' per-unit terms (Scores.off, .on) for every unit, computed from each
+        unit's Lp row as it is made (the unbinned prior reads them; it used to need lp_rows=None, which
+        scored all units at once and kept all their Lp rows to the end of the run: 2 x the contig tables at the
+        peak). Large tables are then scored in batches with their Lp rows in a temporary file in spill_dir
+        (_score_spilled): the same bits as scoring all units at once. Without spill_dir, or when the file cannot
+        be written, all units are scored at once as before (only the lp_rows rows are kept afterwards).
         """
         form = _score_form(len(L_units), self.n_bins, L_units.shape[1])
-        if lp_rows is not None and len(L_units) > self.SCORE_BATCH and (form == "rows" or _rs("score_sums") is not None):
+        U, M, G = L_units.shape
+        batchable = (lp_rows is not None and U > self.SCORE_BATCH
+                     and (form == "rows" or _rs("score_sums") is not None))
+        if batchable and not state_terms:
             return self._score_in_batches(L_units, np.asarray(lp_rows, dtype=np.int64), form)
+        if (batchable and spill_dir is not None and U * M * G >= COMMUNITY_PRODUCT_MIN and self.SCORE_BATCH % MARGINAL_BATCH == 0
+                and hasattr(os, "pwrite") and hasattr(os, "preadv")):
+            try:
+                return self._score_spilled(L_units, np.asarray(lp_rows, dtype=np.int64), form, spill_dir)
+            except OSError:
+                pass  # the file could not be written or read back: all units at once, as before (the same bits)
         Lp = self.marginal(np.asarray(L_units))  # (a table on disk, sites.RowFile, is read whole here)
         Au = group_scores(Lp, self.log_pi[None])[:, 0, :]
         S, R = summed_scores(Lp, self.log_prof, rel=(self.eta if self.eta else 0.05, Au), form=form)
         Su_comm = Au.sum(1)
         Su = unknown_score(R, Su_comm, self.eta, self.lam)
+        off = on = None
+        if state_terms:
+            off, on = np.empty((U, M), np.float32), np.empty((U, M), np.float32)
+            self._state_rows(Lp, off, on)
         if lp_rows is not None:
             lp_rows = np.asarray(lp_rows, dtype=np.int64)
             Lp = Lp[lp_rows]
-        return Scores(S, Su, Au, Lp, Su_comm, R, lp_rows)
+        return Scores(S, Su, Au, Lp, Su_comm, R, lp_rows, off, on)
 
     SCORE_BATCH = 8192  # units per batch of _score_in_batches (a multiple of marginalize_unit's 2048)
 
@@ -1146,25 +1243,79 @@ class FittedModel:
         Su_comm = Au.sum(1)
         return Scores(S, unknown_score(R, Su_comm, self.eta, self.lam), Au, kept, Su_comm, R, lp_rows)
 
+    def _score_spilled(self, L_units, lp_rows: np.ndarray, form: str, directory) -> Scores:
+        """score(lp_rows, state_terms=True) of a large table without the marginal tables of all units in memory:
+        bit for bit what scoring all units at once returns.
+
+        Pass 1, in batches of SCORE_BATCH units (a multiple of marginalize_unit's batch, so every unit's marginal
+        row has the same bits as in one call): the marginal rows, written group by group to an unlinked temporary
+        file in `directory` ([M, U, G] order), each unit's state terms, and the rows lp_rows (kept in memory). Then
+        the community terms Au from the file, a few groups at a time over all units (the products of group_scores
+        over all units: a BLAS product of a batch of units differs from one over all units in the last bits of
+        the units where BLAS splits it over its threads). Pass 2, in the same batches: the rows read back from the
+        file, the sums S and R (summed_scores: a unit's sums do not depend on the units scored with it beyond its
+        ROWS_STEP-aligned slice). OSError: the file could not be made, written or read (nothing is returned)."""
+        U, M, G = L_units.shape
+        B = self.SCORE_BATCH
+        eta = self.eta if self.eta else 0.05
+        store = _GroupMajorFile(directory, U, M, G, L_units.dtype)
+        try:
+            kept = np.empty((len(lp_rows), M, G), L_units.dtype)
+            off, on = np.empty((U, M), np.float32), np.empty((U, M), np.float32)
+            for s in range(0, U, B):
+                Lp = self.marginal(L_units[s:s + B])
+                n = len(Lp)
+                store.write(s, Lp)
+                self._state_rows(Lp, off[s:s + n], on[s:s + n])
+                a, b = np.searchsorted(lp_rows, [s, s + n])
+                kept[a:b] = Lp[lp_rows[a:b] - s]
+                del Lp
+            store.finish()
+            Au = np.empty((U, M))
+            _community_group_scores(store.groups, U, M, G, self.log_pi, Au)
+            S, R = np.empty((U, self.n_bins)), np.empty((U, self.n_bins))
+            for s in range(0, U, B):
+                e = min(s + B, U)
+                S[s:e], R[s:e] = summed_scores(store.rows(s, e), self.log_prof, rel=(eta, Au[s:e]), form=form,
+                                               n_units=U)
+        finally:
+            store.close()
+        Su_comm = Au.sum(1)
+        return Scores(S, unknown_score(R, Su_comm, self.eta, self.lam), Au, kept, Su_comm, R, lp_rows, off, on)
+
     def state_terms(self, sc: Scores, batch: int = 2000):
         """Per unit and motif group: log P(sites | the group is unmethylated) and log P(sites | methylated), the
         level drawn from the part of the population prior below / at or above 0.5, and that prior's methylated
         mass q[m]. A community draw is log((1 - q) exp(off) + q exp(on)) summed over groups (= Su_comm).
+        The terms of score(state_terms=True) when sc holds them (the same values: each unit's from its own row).
         """
+        l_off, l_on, q = self._state_split_terms()
+        if getattr(sc, "off", None) is not None:
+            return sc.off, sc.on, q
         if sc.lp_rows is not None:
-            raise ValueError("needs the Lp rows of every unit: score with lp_rows=None")
+            raise ValueError("needs the Lp rows of every unit: score with lp_rows=None or state_terms=True")
+        U, M, _ = sc.Lp.shape
+        off, on = np.empty((U, M), np.float32), np.empty((U, M), np.float32)
+        self._state_rows(sc.Lp, off, on, batch)
+        return off, on, q
+
+    def _state_split_terms(self):
+        """(l_off, l_on, q) of state_terms (state_split's values, in state_terms' own expressions)."""
         up = self.grid.x[None, :] >= 0.5
         q = np.exp(logsumexp(np.where(up, self.log_pi, -np.inf), axis=-1))
         q = np.clip(q, 1e-9, 1 - 1e-9)
         l_on = np.where(up, self.log_pi, -np.inf) - np.log(q)[:, None]
         l_off = np.where(~up, self.log_pi, -np.inf) - np.log1p(-q)[:, None]
-        U, M, _ = sc.Lp.shape
-        off, on = np.empty((U, M), np.float32), np.empty((U, M), np.float32)
-        for s in range(0, U, batch):
-            Lp = sc.Lp[s:s + batch].astype(np.float64)
-            off[s:s + batch] = logsumexp(Lp + l_off[None], -1)
-            on[s:s + batch] = logsumexp(Lp + l_on[None], -1)
-        return off, on, q
+        return l_off, l_on, q
+
+    def _state_rows(self, Lp, off: np.ndarray, on: np.ndarray, batch: int = 2000) -> None:
+        """state_terms' off and on of the rows of Lp, into off and on [len(Lp), M] (float32). Each unit's terms come
+        from its own row alone (logsumexp along the grid), so the rows may be taken in any batches."""
+        l_off, l_on, _ = self._state_split_terms()
+        for s in range(0, len(Lp), batch):
+            x = np.asarray(Lp[s:s + batch]).astype(np.float64)
+            off[s:s + batch] = logsumexp(x + l_off[None], -1)
+            on[s:s + batch] = logsumexp(x + l_on[None], -1)
 
     def unbinned_profile(self, c: np.ndarray) -> np.ndarray:
         """log profile [M, G] of the unbinned-genome model with methylated share c[m] per group: the population
