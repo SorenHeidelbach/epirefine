@@ -123,18 +123,21 @@ contaminants from the binned contigs. Then:
 | **Moved** | flagged, and one other bin has P ≥ 0.9 |
 | **Included** | unbinned, and one bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin |
-| **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or too little methylation to tell bins apart (`no_methylation_evidence`) |
+| **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or, for a contig that would be kept or stay unbinned, its bin cannot be told from a genome without a bin, or it has too few sites (`no_methylation_evidence`) |
 
 The second condition for a flag keeps many small, consistent shifts (variation within one genome) from adding up to
 a flag: a different genome usually differs by a whole motif, methylated in one and not in the other. The stricter
 threshold for bins without methylation exists because any contig without methylation at the listed motifs matches
 such a bin, including contigs of genomes whose motifs Nanomotif never saw.
 
-A **no call** for too little methylation (`no_methylation_evidence`) is decided last, on contigs that would
-otherwise be kept in their bin or left unbinned: it says that methylation cannot support that outcome. It never
-changes a bin: such a binned contig stays in its bin, an unbinned one stays unbinned, and no other decision depends
-on it. The check divides the expected evidence by the temperature, so a sample with a high temperature has more no
-calls.
+A **no call** with status `no_methylation_evidence` is decided last, and only on contigs that would otherwise be
+kept in their bin or left unbinned. The check is the expected evidence: how strongly the contig's sites would tell
+its bin from the genome without a bin that the posteriors use (for an unbinned contig, its best bin, in both
+directions). Below 3 nats (`--min-evidence`), or with no sites, the contig is labelled: its bin cannot be told from a
+genome without a bin, or it has too few sites. This is not a sign of contamination. It never changes a bin: such a
+binned contig stays in its bin, an unbinned one stays unbinned. Flags, moves and inclusions do not read it: a
+contig that is flagged, moved or included with an expected evidence below 3 keeps that call. The check divides the
+expected evidence by the temperature, so a sample with a high temperature has more of these labels.
 
 All thresholds can be changed; see [usage.md](usage.md#decisions).
 

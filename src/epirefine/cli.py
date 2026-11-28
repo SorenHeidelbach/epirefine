@@ -78,8 +78,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = r.add_argument_group("which contigs are judged")
     g.add_argument("--min-evidence", type=float, default=3.0,
-                   help="contigs whose expected methylation evidence (log Bayes factor of their bin against a random "
-                        "community genome) is below this get status no_methylation_evidence instead of kept/unbinned")
+                   help="a contig that would be kept (or left unbinned) gets status no_methylation_evidence when its "
+                        "expected methylation evidence (log Bayes factor of its bin against the genome without a bin "
+                        "that the posteriors use, divided by the temperature; unbinned contigs: in both directions) is "
+                        "below this: its bin cannot be told from a genome without a bin, or it has too few sites. A "
+                        "label only, not a sign of contamination: the contig stays in its bin (an unbinned one stays "
+                        "unbinned). Flags, moves and inclusions are not affected")
     g.add_argument("--min-contig-coverage", type=float, default=10.0,
                    help="contigs whose coverage (median reads per motif site, in this sample) is below this get no "
                         "call (neither flagged nor included; status low_coverage); 0 decides all. Up to 0.12: 5")

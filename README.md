@@ -89,7 +89,7 @@ contaminants and with the included contigs added. Every contig's decision, with 
 | `included` | unbinned, and its methylation fits one bin: added to it |
 | `unbinned` | unbinned, and no bin fits well enough: left out |
 | `redundant` | unbinned; would be included, but its sequence is already in the bin |
-| `low_coverage`, `too_short`, `no_methylation_evidence`, `sole_contig_of_bin` | not judged: too few reads, too short, no informative methylation, or nothing to compare it with |
+| `low_coverage`, `too_short`, `no_methylation_evidence`, `sole_contig_of_bin` | not judged: too few reads; too short; its bin cannot be told from a genome without a bin (or too few sites), which is not a sign of contamination; or nothing to compare it with. A binned contig with one of these stays in its bin |
 
 `bin_contamination.tsv`, `include_contigs.tsv` and `decontaminated_contig_bin.tsv` list the flags, the inclusion
 candidates and the bins without their contaminants in a fixed column format for downstream scripts. All files are

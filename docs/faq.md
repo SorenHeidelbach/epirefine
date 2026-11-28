@@ -61,8 +61,10 @@ Unbinned contigs are still tested for inclusion into the bin.
 ### Why did so many contigs get no decision?
 
 EpiRefine declines rather than guesses. A contig gets no decision (`low_coverage`, `too_short` or
-`no_methylation_evidence`) when it has fewer than 10 reads per motif site, is shorter than 5 kb, or carries too few
-informative motif sites to tell bins apart. The 10x and 5 kb limits are the defaults since 0.13 (5x and 1 kb before):
+`no_methylation_evidence`) when it has fewer than 10 reads per motif site, or is shorter than 5 kb, or, for a
+contig that would be kept or stay unbinned, when its bin cannot be told from a genome without a bin or it has too
+few sites. `no_methylation_evidence` is not a sign of contamination, and the contig stays in its bin; flags, moves
+and inclusions do not read it, so a call with low expected evidence stays a call. The 10x and 5 kb limits are the defaults since 0.13 (5x and 1 kb before):
 calls are made only where the benchmarks report them. On a complex fecal sample (ZymoFecal, a development sample)
 the 10x and 5 kb limits leave 13% of the contigs and 48% of the assembled sequence to be judged (25% and 69% at
 5x and 1 kb). The contigs between the two sets get no call but still inform the estimates (the share of contigs

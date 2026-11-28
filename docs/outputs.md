@@ -65,7 +65,7 @@ One row per contig of the assembly.
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
-| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` (unbinned: also `expected_evidence_reverse`) is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
+| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` (unbinned: also `expected_evidence_reverse`) is below `--min-evidence`, or it has no sites. It means that its bin cannot be told from the genome without a bin that the posteriors use, or that it has too few sites; it is not a sign of contamination. Set last, after every flag and inclusion: it never changes a bin, and a flag, move or inclusion with a low `expected_evidence` stays a call | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
 | `too_short` | shorter than `--min-contig-length` (5 kb; 1 kb up to 0.12): no call | binned: yes, unchanged |
 
