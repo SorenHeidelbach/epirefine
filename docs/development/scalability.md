@@ -350,6 +350,11 @@ Up to 0.11 the kernels were a separate, unpublished package (`epirefine_rs`); 0.
   monoculture training suite, ZymoOral and the simulated look-alikes, every output table byte-identical, params.json
   values within 1.7e-14). The kernels' two CPU paths, `avx2_fma` (x86-64 with AVX2 and FMA) and `generic`
   (`EPIREFINE_RS_NO_SIMD=1` forces it), give the same bits.
+- **Pileup reader.** It implements every `--strand-sites` rule (`groups`, the default, since 0.13; `sum` only before)
+  with the default `--shared-sites sample` and any `--complement-pairs` rule that pairs the motif list as `sequence`
+  does; other site definitions are read by the Python pass. Both write the same part files byte for byte: the reader
+  ends its batches where the Python pass, reading the text in blocks, flushes a part file, and both keep the rows of
+  one position in site-id order.
 - **Record.** The log's third line (`kernels: compiled (<cpu path>; built from <commit>)` or `kernels: numpy
   (<reason>)`) and `params.json` `kernels` (available, used, reason, build commit, CPU path, module hash, and the
   calls per kernel on each path, `ran`) say which code ran. Two limits are in the CHANGELOG: `ran` can undercount

@@ -149,6 +149,7 @@ type SiteArrays<'py> = (
     Bound<'py, PyArray1<i64>>,
     Bound<'py, PyArray1<i32>>,
     Bound<'py, PyArray1<i32>>,
+    Bound<'py, PyArray1<i8>>,
 );
 
 struct Inner {
@@ -160,12 +161,18 @@ struct Inner {
 }
 
 impl Inner {
-    /// Reads on until at least max_rows site rows are buffered at a contig boundary, or the range ends.
+    /// Reads on until at least max_rows site rows are buffered at a contig boundary (with the Python pass's
+    /// checkpoints: until a batch has ended at one), or the range ends.
     fn advance(&mut self, codes: &[u8], max_rows: usize) -> error::Result<()> {
-        while !self.finished && self.st.out.contig.len() < max_rows {
+        let cp = self.st.has_checkpoints();
+        self.st.max_rows = max_rows;
+        while !self.finished && if cp { self.st.cuts.is_empty() } else { self.st.out.contig.len() < max_rows } {
             let t = std::time::Instant::now();
-            let chunk = self.src.next_chunk()?;
+            let (chunk, stop) = self.src.next_chunk_stop()?;
             self.read_seconds += t.elapsed().as_secs_f64();
+            if let Some(s) = stop {
+                self.st.set_stop(s);
+            }
             match chunk {
                 Some(data) => self.st.feed(data, codes)?,
                 None => {
@@ -176,9 +183,25 @@ impl Inner {
         }
         Ok(())
     }
+
+    /// The rows of the next batch.
+    fn take(&mut self) -> pileup::Out {
+        if !self.st.has_checkpoints() {
+            return std::mem::take(&mut self.st.out);
+        }
+        if self.st.cuts.is_empty() {
+            return pileup::Out::default();
+        }
+        let n = self.st.cuts.remove(0);
+        for c in self.st.cuts.iter_mut() {
+            *c -= n;
+        }
+        self.st.out.take_front(n)
+    }
 }
 
-/// One range of a pileup -> site rows (contig, group, pos, n, k), in batches of whole contigs.
+/// One range of a pileup -> site rows (contig, group, pos, n, k, and half under the strand rules that have it),
+/// in batches of whole contigs.
 #[pyclass(module = "epirefine._kernels._core")]
 struct PileupReader {
     inner: Inner,
@@ -196,12 +219,18 @@ impl PileupReader {
     /// Motif matching in Rust: the contigs' site keys are computed from the encoded assembly when
     /// the contig's first row is read.
     #[new]
-    #[pyo3(signature = (path, start, end, names, offsets, lengths, codes, motifs, group_of, motif_rank, wanted=None, check_eof=true))]
+    /// strand_sites: the rule that decides when the two strands of an occurrence are one site (sum, groups,
+    /// auto, split; see sites._Worker.records); groups and auto add the column half to the rows.
+    /// python_block: the block size of the Python pass (`sites._run_range`); when given, batches end where that
+    /// pass flushes its part files (see pileup::Checkpoints), so that both write the same files.
+    #[pyo3(signature = (path, start, end, names, offsets, lengths, codes, motifs, group_of, motif_rank, wanted=None, check_eof=true, strand_sites="sum", python_block=None))]
     #[allow(clippy::too_many_arguments)]
     fn new(path: &str, start: i64, end: i64, names: Vec<String>, offsets: PyReadonlyArray1<'_, i64>,
            lengths: PyReadonlyArray1<'_, i64>, codes: Bound<'_, PyArray1<u8>>, motifs: Vec<(String, i64, String)>,
-           group_of: Vec<i64>, motif_rank: Vec<i64>, wanted: Option<Vec<i64>>, check_eof: bool) -> PyResult<Self> {
-        let builder = sites::SiteBuilder::new(&motif_defs(motifs), &group_of, &motif_rank)?;
+           group_of: Vec<i64>, motif_rank: Vec<i64>, wanted: Option<Vec<i64>>, check_eof: bool,
+           strand_sites: &str, python_block: Option<u64>) -> PyResult<Self> {
+        let strand = sites::StrandSites::parse(strand_sites)?;
+        let builder = sites::SiteBuilder::new(&motif_defs(motifs), &group_of, &motif_rank)?.with_strand_sites(strand);
         if codes.readonly().as_slice().is_err() {
             return Err(PyValueError::new_err("codes must be a contiguous array"));
         }
@@ -210,7 +239,18 @@ impl PileupReader {
             offsets: slice(&offsets, "offsets")?.to_vec(),
             lengths: slice(&lengths, "lengths")?.to_vec(),
         };
-        let st = State::new(&names, wanted.as_deref(), provider)?;
+        let mut st = State::new(&names, wanted.as_deref(), provider, strand.has_half())?;
+        if let Some(b) = python_block {
+            // the block rules of sites._blocks: a byte range of a plain file is read in blocks that follow each
+            // other; everything else on a grid of reads (a BGZF range from the start of its first block)
+            st.set_checkpoints(if end < 0 {
+                pileup::Checkpoints::grid(b, 0)
+            } else if path.ends_with(".gz") {
+                pileup::Checkpoints::grid(b, (start.max(0) as u64) & 0xFFFF)
+            } else {
+                pileup::Checkpoints::chained(b)
+            });
+        }
         let src = input::Source::open(path, start, end, check_eof)?;
         Ok(PileupReader { inner: Inner { src, st, finished: false, failed: false, read_seconds: 0.0 }, codes: Some(codes.unbind()) })
     }
@@ -233,12 +273,12 @@ impl PileupReader {
             group: slice(&key_group, "key_group")?.to_vec(),
             site: slice(&key_site, "key_site")?.iter().map(|&s| s as u64).collect(),
         };
-        let st = State::new(&names, None, provider)?;
+        let st = State::new(&names, None, provider, false)?;
         let src = input::Source::open(path, start, end, check_eof)?;
         Ok(PileupReader { inner: Inner { src, st, finished: false, failed: false, read_seconds: 0.0 }, codes: None })
     }
 
-    /// The next site rows (contig, group, pos, n, k): whole contigs, at least `max_rows` rows unless
+    /// The next site rows (contig, group, pos, n, k, half; half empty under sum and split): whole contigs, at least `max_rows` rows unless
     /// the range ends first. None when the range is exhausted. The GIL is released while reading.
     fn next_batch<'py>(&mut self, py: Python<'py>, max_rows: usize) -> PyResult<Option<SiteArrays<'py>>> {
         if self.inner.failed {
@@ -258,12 +298,12 @@ impl PileupReader {
             inner.st.out = pileup::Out::default();
             return Err(e.into());
         }
-        if inner.st.out.contig.is_empty() {
+        let o = inner.take();
+        if o.contig.is_empty() {
             return Ok(None);
         }
-        let o = std::mem::take(&mut inner.st.out);
         Ok(Some((o.contig.into_pyarray_bound(py), o.group.into_pyarray_bound(py), o.pos.into_pyarray_bound(py),
-                 o.n.into_pyarray_bound(py), o.k.into_pyarray_bound(py))))
+                 o.n.into_pyarray_bound(py), o.k.into_pyarray_bound(py), o.half.into_pyarray_bound(py))))
     }
 
     /// True once the whole range has been read.
@@ -431,7 +471,7 @@ fn score_sums<'py>(py: Python<'py>, e: PyReadonlyArray3<'py, f64>, am: PyReadonl
 /// Names of the features this build provides.
 #[pyfunction]
 fn features() -> Vec<&'static str> {
-    let mut f = vec!["pileup_reader", "pileup_reader_keys", "motif_scan", "site_records", "plain", "bgzf", "gzip", "model_kernels", "cell_sums", "score_sums"];
+    let mut f = vec!["pileup_reader", "pileup_reader_strand_sites", "pileup_reader_keys", "motif_scan", "site_records", "plain", "bgzf", "gzip", "model_kernels", "cell_sums", "score_sums"];
     if cfg!(feature = "libdeflate") {
         f.push("libdeflate");
     }

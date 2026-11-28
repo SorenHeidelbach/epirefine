@@ -31,9 +31,9 @@ def test_absent_package_means_the_python_pass(monkeypatch):
 def test_used_only_for_the_site_definition_it_implements(monkeypatch):
     monkeypatch.delenv("EPIREFINE_RS", raising=False)
     assert sites._rs() is not None and sites._rs(LEGACY) is not None and sites._rs({"motifs": [("GATC", 1, "a")]}) is not None
-    assert sites._rs({**LEGACY, "strand_sites": "auto"}) is None
-    assert sites._rs({**LEGACY, "strand_sites": "split"}) is None
-    assert sites._rs({**LEGACY, "strand_sites": "groups"}) is None
+    # every strand rule (0.12.1 on: groups, auto and split as well as sum)
+    for rule in ("groups", "auto", "split"):
+        assert sites._rs({**LEGACY, "strand_sites": rule}) is not None
     # a pairing rule counts as implemented when it pairs the motif list as "sequence" does
     plain = [("GATC", 1, "a"), ("GGATG", 2, "a"), ("CATCC", 1, "a")]
     two_positions = plain + [("GAANNNNNNTGC", 1, "a"), ("GAANNNNNNTGC", 2, "a"), ("GCANNNNNNTTC", 1, "a")]
@@ -43,17 +43,33 @@ def test_used_only_for_the_site_definition_it_implements(monkeypatch):
     assert sites._rs({**LEGACY, "group_rank": [1, 2]}) is None
 
 
+@needs_rs
+def test_a_build_without_the_strand_rules_reads_them_with_the_python_pass(monkeypatch):
+    """A build from before the strand rules (no feature pileup_reader_strand_sites) still reads sum; the other rules
+    fall back to the Python pass instead of failing."""
+    monkeypatch.delenv("EPIREFINE_RS", raising=False)
+    rs = sites._rs(LEGACY)
+    real = rs.supports
+    monkeypatch.setattr(rs, "supports", lambda f: f != "pileup_reader_strand_sites" and real(f))
+    assert sites._rs(LEGACY) is not None
+    for rule in ("groups", "auto", "split"):
+        assert sites._rs({**LEGACY, "strand_sites": rule}) is None
+
+
 def _site_rows(run) -> pl.DataFrame:
     parts = sorted((run.out / "cache" / "sites").glob("*.parquet"))
     return pl.concat([pl.read_parquet(p) for p in parts]).sort("contig", "group", "pos")
 
 
 @needs_rs
-def test_kernel_and_python_pass_give_the_same_sites_and_outputs(community, tmp_path, monkeypatch, many_ranges):
-    """Same site rows (values and types) and the same output files, on a pileup read in several ranges. The
-    switch also turns the compiled model kernels off and on, when the package has them: the tables are then
-    equal as written and the full-precision numbers of params.json to rounding (tests/test_rs_model.py)."""
-    kernel_sites = dict(shared_sites="sample", strand_sites="sum")  # what it implements (default pairing: same pairs here)
+@pytest.mark.parametrize("strand_sites", ["sum", "groups"])
+def test_kernel_and_python_pass_give_the_same_sites_and_outputs(community, tmp_path, monkeypatch, many_ranges,
+                                                                  strand_sites):
+    """Same site rows (values and types; the part files byte for byte) and the same output files, on a pileup read
+    in several ranges, for the old rule (sum) and the default (groups). The switch also turns the compiled model
+    kernels off and on, when the package has them: the tables are then equal as written and the full-precision
+    numbers of params.json to rounding (tests/test_rs_model.py)."""
+    kernel_sites = dict(shared_sites="sample", strand_sites=strand_sites)  # what it implements (default pairing)
     monkeypatch.setenv("EPIREFINE_RS", "0")
     py = run_pipeline(**community.args(tmp_path / "py"), workers=2, **kernel_sites)
     monkeypatch.setenv("EPIREFINE_RS", "1")
@@ -61,4 +77,8 @@ def test_kernel_and_python_pass_give_the_same_sites_and_outputs(community, tmp_p
     assert "(compiled reader)" in rs.log and "(compiled reader)" not in py.log
     a, b = _site_rows(py), _site_rows(rs)
     assert a.schema == b.schema and a.equals(b)
+    assert ("half" in a.columns) == (strand_sites == "groups")
+    pa, pb = (sorted((r.out / "cache" / "sites").glob("*.parquet")) for r in (py, rs))
+    assert len(pa) > 1 and [p.name for p in pa] == [p.name for p in pb]
+    assert all(x.read_bytes() == y.read_bytes() for x, y in zip(pa, pb))
     assert_same_outputs_to_rounding(py.out, rs.out)

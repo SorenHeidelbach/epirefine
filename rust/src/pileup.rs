@@ -7,7 +7,9 @@
 //!   * rows with n_valid <= 0 or missing are dropped; codes other than a, m, 21839, h are dropped;
 //!     strand '-' is 1, anything else 0; a missing n_mod counts as 0;
 //!   * per site (motif occurrence): n = sum n_valid, k = sum n_mod over its rows; pos = lowest
-//!     position among them; group = group of the site's keys.
+//!     position among them; group = group of the site's keys;
+//!   * with a strand rule that has the column (groups, auto), half = whether the site is one strand
+//!     cut out of an occurrence with keys on both strands (`sites._Worker.records`).
 //! Memory: the keys and accumulators of the current contig, the output rows not yet taken, and the
 //! names of the contigs seen (for the contiguity check).
 use crate::error::{value, Error, Result};
@@ -31,6 +33,61 @@ pub struct Out {
     pub pos: Vec<i64>,
     pub n: Vec<i32>,
     pub k: Vec<i32>,
+    /// empty unless the strand rule has the column
+    pub half: Vec<i8>,
+}
+
+impl Out {
+    pub fn len(&self) -> usize {
+        self.contig.len()
+    }
+
+    /// Takes the first n rows; the rest stay.
+    pub fn take_front(&mut self, n: usize) -> Out {
+        fn front<T>(v: &mut Vec<T>, n: usize) -> Vec<T> {
+            let rest = v.split_off(n.min(v.len()));
+            std::mem::replace(v, rest)
+        }
+        Out {
+            contig: front(&mut self.contig, n),
+            group: front(&mut self.group, n),
+            pos: front(&mut self.pos, n),
+            n: front(&mut self.n, n),
+            k: front(&mut self.k, n),
+            half: front(&mut self.half, n),
+        }
+    }
+}
+
+/// Where the Python pass (`sites._run_range`) may cut a range's rows into part files: it reads the text in blocks
+/// (`sites._blocks`), processes every contig of a block but its last (which may go on in the next block), and flushes
+/// a part file after a block once it holds at least flush_rows rows. A reader with these checkpoints cuts its
+/// batches at the same rows, so that both write the same part files.
+///
+/// Text offsets are relative to the start of the range. A block ends at the last line end at or before its target:
+///   * grid (gzip streams, BGZF ranges, a plain file read whole): targets m * block - skip (skip: the offset of the
+///     range in its first BGZF block, whose text is read and dropped), up to `stop`, then `stop`: the text before the
+///     BGZF block in which the range ends (the reads stop there; the rest of the range is a block of its own);
+///   * chained (a byte range of a plain file): the next target is the end of the last block + block.
+/// The end of the range is a checkpoint too (before its last contig is processed).
+pub struct Checkpoints {
+    block: u64,
+    grid: bool,
+    next: u64,
+    stop: Option<u64>,
+    stop_done: bool,
+}
+
+impl Checkpoints {
+    pub fn grid(block: u64, skip: u64) -> Checkpoints {
+        let block = block.max(1);
+        Checkpoints { block, grid: true, next: (skip / block + 1) * block - skip, stop: None, stop_done: false }
+    }
+
+    pub fn chained(block: u64) -> Checkpoints {
+        let block = block.max(1);
+        Checkpoints { block, grid: false, next: block, stop: None, stop_done: false }
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -61,8 +118,18 @@ pub struct State {
     acc_k: Vec<i64>,
     acc_pos: Vec<u64>,
     acc_group: Vec<i32>,
+    /// rows carry the column half (strand rules groups and auto)
+    with_half: bool,
     pub out: Out,
     pub stats: Stats,
+    // checkpoints of the Python pass (None: batches cut wherever max_rows is reached at a contig end)
+    cp: Option<Checkpoints>,
+    /// text bytes fed so far, and the end of the last line processed
+    fed: u64,
+    last_end: u64,
+    /// rows a batch must reach at a checkpoint, and the batch ends found (row counts into out, ascending)
+    pub max_rows: usize,
+    pub cuts: Vec<usize>,
 }
 
 #[inline(always)]
@@ -142,7 +209,7 @@ fn seek(ks: &[u64], mut c: usize, key: u64) -> usize {
 }
 
 impl State {
-    pub fn new(names: &[String], wanted: Option<&[i64]>, provider: Provider) -> Result<State> {
+    pub fn new(names: &[String], wanted: Option<&[i64]>, provider: Provider, with_half: bool) -> Result<State> {
         let mut index = HashMap::with_capacity(names.len());
         for (i, n) in names.iter().enumerate() {
             index.insert(n.as_bytes().to_vec(), i as u32); // a later duplicate wins, as in Python
@@ -188,7 +255,8 @@ impl State {
             index, wanted, provider, seen_known: vec![false; names.len()], seen_other: HashSet::new(), order: Vec::new(),
             carry: Vec::new(), name: Vec::new(), have_name: false, active: false, cid: -1, cs: ContigSites::default(),
             cursor: 0, acc_n: Vec::new(), acc_k: Vec::new(), acc_pos: Vec::new(), acc_group: Vec::new(),
-            out: Out::default(), stats: Stats::default(),
+            with_half, out: Out::default(), stats: Stats::default(), cp: None, fed: 0, last_end: 0, max_rows: 1,
+            cuts: Vec::new(),
         })
     }
 
@@ -214,8 +282,72 @@ impl State {
             self.out.pos.push(self.acc_pos[s] as i64);
             self.out.n.push(n as i32);
             self.out.k.push(k as i32);
+            if self.with_half {
+                self.out.half.push(self.cs.half[s] as i8);
+            }
         }
         Ok(())
+    }
+
+    /// Batches end at the Python pass's checkpoints.
+    pub fn set_checkpoints(&mut self, cp: Checkpoints) {
+        self.cp = Some(cp);
+    }
+
+    pub fn has_checkpoints(&self) -> bool {
+        self.cp.is_some()
+    }
+
+    /// The text before the BGZF block in which the range ends (known when the reader reaches it, before its text is
+    /// fed).
+    pub fn set_stop(&mut self, stop: u64) {
+        if let Some(cp) = self.cp.as_mut() {
+            if cp.stop.is_none() {
+                cp.stop = Some(stop);
+            }
+        }
+    }
+
+    /// A block of the Python pass ends here: a batch ends if it has max_rows rows.
+    fn checkpoint(&mut self) {
+        let base = self.cuts.last().copied().unwrap_or(0);
+        if self.out.len() >= base + self.max_rows {
+            self.cuts.push(self.out.len());
+        }
+    }
+
+    /// Before a line that ends at `end`: the checkpoints of every block target it passes (the block ended at the
+    /// line before).
+    #[inline(always)]
+    fn cross(&mut self, end: u64) {
+        loop {
+            let cp = match self.cp.as_mut() {
+                Some(cp) => cp,
+                None => return,
+            };
+            let main = if cp.grid && cp.stop.map_or(false, |s| cp.next >= s) { None } else { Some(cp.next) };
+            let stop = if cp.stop_done { None } else { cp.stop };
+            let t = match (main, stop) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let t = match t {
+                Some(t) if t < end => t,
+                _ => return,
+            };
+            if main == Some(t) {
+                cp.next = if cp.grid {
+                    cp.next + cp.block
+                } else {
+                    // a line longer than a block never ends a block (the Python pass would read it forever)
+                    (self.last_end + cp.block).max(end)
+                };
+            }
+            if stop == Some(t) {
+                cp.stop_done = true;
+            }
+            self.checkpoint();
+        }
     }
 
     #[cold]
@@ -346,14 +478,23 @@ impl State {
     }
 
     /// buf: whole lines (the last one may lack its newline).
-    fn process(&mut self, buf: &[u8], codes: &[u8]) -> Result<()> {
+    /// off: text offset of buf[0] in the range.
+    fn process(&mut self, buf: &[u8], off: u64, codes: &[u8]) -> Result<()> {
         let mut p = 0usize;
+        let cp = self.cp.is_some();
         while p < buf.len() {
             let e = match memchr::memchr(b'\n', &buf[p..]) {
                 Some(i) => p + i,
                 None => buf.len(),
             };
-            self.line(&buf[p..e], codes)?;
+            if cp {
+                let end = off + (e + 1).min(buf.len()) as u64;
+                self.cross(end);
+                self.line(&buf[p..e], codes)?;
+                self.last_end = end;
+            } else {
+                self.line(&buf[p..e], codes)?;
+            }
             p = e + 1;
         }
         Ok(())
@@ -361,6 +502,8 @@ impl State {
 
     /// Next piece of the text, cut anywhere.
     pub fn feed(&mut self, data: &[u8], codes: &[u8]) -> Result<()> {
+        let base = self.fed;
+        self.fed += data.len() as u64;
         let cut = match memchr::memrchr(b'\n', data) {
             Some(i) => i + 1,
             None => {
@@ -375,13 +518,14 @@ impl State {
         if !self.carry.is_empty() {
             from = memchr::memchr(b'\n', data).unwrap() + 1;
             let mut c = std::mem::take(&mut self.carry);
+            let off = base - c.len() as u64;
             c.extend_from_slice(&data[..from]);
-            let r = self.process(&c, codes);
+            let r = self.process(&c, off, codes);
             c.clear();
             self.carry = c;
             r?;
         }
-        self.process(&data[from..cut], codes)?;
+        self.process(&data[from..cut], base + from as u64, codes)?;
         self.carry.extend_from_slice(&data[cut..]);
         Ok(())
     }
@@ -390,7 +534,17 @@ impl State {
     pub fn finish(&mut self, codes: &[u8]) -> Result<()> {
         if !self.carry.is_empty() {
             let c = std::mem::take(&mut self.carry);
-            self.process(&c, codes)?;
+            self.process(&c, self.fed - c.len() as u64, codes)?;
+        }
+        if self.cp.is_some() {
+            // the last block: its contigs but the last are processed before the check
+            self.checkpoint();
+            self.end_contig()?;
+            let base = self.cuts.last().copied().unwrap_or(0);
+            if self.out.len() > base {
+                self.cuts.push(self.out.len());
+            }
+            return Ok(());
         }
         self.end_contig()
     }

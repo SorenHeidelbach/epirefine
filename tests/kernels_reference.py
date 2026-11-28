@@ -91,7 +91,16 @@ def n_diff(a: pl.DataFrame, b: pl.DataFrame) -> int:
 def compare_range(cfg, path, start, end, tmp, block=1 << 24, flush_rows=5000, tag="x"):
     """Runs both paths on one range; returns (python table, kernel table) after asserting equality of the
     tables and of the contig bookkeeping."""
-    py = sites._run_range(cfg, str(path), start, end, str(tmp / f"py_{tag}"), block, flush_rows)
+    # the Python pass itself: _run_range takes the compiled reader whenever it can, so it is switched off here
+    old = os.environ.get("EPIREFINE_RS")
+    os.environ["EPIREFINE_RS"] = "0"
+    try:
+        py = sites._run_range(cfg, str(path), start, end, str(tmp / f"py_{tag}"), block, flush_rows)
+    finally:
+        if old is None:
+            os.environ.pop("EPIREFINE_RS")
+        else:
+            os.environ["EPIREFINE_RS"] = old
     rs = run_range_rs(cfg, str(path), start, end, str(tmp / f"rs_{tag}"), block, flush_rows)
     tp, tr = table(py["parts"]), table(rs["parts"])
     assert tr.schema == tp.schema == pl.Schema(SITE_SCHEMA)

@@ -42,6 +42,33 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   7.1%, k-mer 2.9%); Hi-C agreed with 30 of the 32 warned placements it could judge and with all 242 unwarned ones;
   the two it disagreed with carry the GC and k-mer warnings.
 
+### Performance
+- **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
+  one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
+  pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and
+  the Python pass now write the same site-cache part files byte for byte: same rows, the rows of one position in
+  site-id order in both (the Python pass wrote them in a hash order, so even under `sum` the files differed from the
+  reader's while holding the same rows), and the same cut into part files (the reader ends its batches where the
+  Python pass flushes after a text block). Cache format and key unchanged: existing caches stay valid. Measured
+  (development; snapshot of 39c3705 with kernels built from it; one run each on a shared machine, not speed
+  evidence):
+  - realistic community s1 (1.6 GB pileup, 4 workers): pileup pass 19.9 s -> 5.9 s; largest process 1.86 -> 0.24
+    GB, all processes 2.38 -> 0.66 GB; 16 of 16 part files byte-identical between the two; a full run gives all 24
+    output files byte-identical to the stored Python-pass run.
+  - ZymoFecal (39 GB BGZF pileup, 12 workers, cold; two runs): pileup pass 19.1 -> 6.0 and 5.9 min, whole run 40.2
+    -> 27.3 and 24.4 min. All 24 output files byte-identical to the stored Python-pass run in both (p_unknown,
+    temperature and tau identical); same 833,024,450 sites, 170,972,813 of them half. Memory (per-process samplers,
+    second run against the Python-pass run): process memory does not go up. Summed anonymous memory of all processes
+    peaks at 27.4 GiB in both, in the unit tables after the pass; inside the pass it is 10.9 GiB, against 20.5 GiB
+    for the Python pass. Main-process high-water mark 21.0 GiB (21.3), largest worker 3.0 GiB (3.6; 1.6 GiB in the
+    pass). The cgroup peak rises 35.8 -> 41.9 GiB (44.0 in the first run), and the rise is page cache only: inside
+    the pass the cgroup holds 33.8 GiB of file pages and 7.6 GiB anon, against 19.1 and 16.5 GiB at the Python
+    pass's peak. The faster reader takes the pileup in sooner than the kernel reclaims its pages. Page cache is
+    reclaimable and gives way under a memory cap.
+  - Test community: pass 1.4 s -> 1.2 s, part file identical.
+- A test helper (`kernels_reference.compare_range`) compared the compiled reader with itself: `_run_range` takes the
+  reader whenever it can. It now switches the reader off for the Python side.
+
 ### Changed
 - **Behaviour change that changes results: `--strand-sites groups` is the default (no half-sites)** (user ruling of
   2026-11-27, "1. Yes" to "Make 'no half-sites' the default?"). Up to 0.12.0 the two strands of every occurrence of a
@@ -60,10 +87,6 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
     log and `epirefine cache check` say "inputs differ (strand_sites); the cache holds --strand-sites sum sites (the
     default up to 0.12.0): give --strand-sites sum to reuse it". A rerun of a `params.json` that records no strand
     rule (before 0.11.1) uses `sum`.
-  - **Known limitation: slower cold builds.** The compiled pileup reader implements `sum` only, so at the default the
-    pileup is read by the Python pass (the log line of the pass says which). ZymoFecal, one run each on a shared
-    machine (not speed evidence): cold run 40.2 min (pileup pass 19 min) against 19.1 min from a cache;
-    main-process peak 21.2 -> 21.3 GB, cgroup peak 33.3 -> 36.0 GB. Runs from an existing cache are not affected.
   - Tests: the golden snapshot is regenerated: no decision changes on the synthetic test community (status, new bin
     and best alternative identical for all 56 contigs; 48 rows change probabilities by up to 0.05, tau of one motif
     group inf -> 30), because `groups` splits 1,038 of its 38,595 occurrences (2.7%). The old snapshot is kept as
