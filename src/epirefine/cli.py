@@ -60,7 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "(1 = no redundancy check)")
     g.add_argument("--no-warnings", action="store_true",
                    help="don't measure placements against their new bin (contig_decisions.tsv then has no columns "
-                        "coverage_fold, gc_z, kmer_distance_ratio, warnings). The warnings block nothing")
+                        "coverage_fold, gc_z, kmer_distance_ratio, warnings, nor the context of flags and inclusions: "
+                        "context_bin, coverage_ratio, gc_difference, host_motifs_*). Neither blocks anything")
     g.add_argument("--warn-coverage-fold", type=float, default=placement_warnings.COVERAGE_FOLD,
                    help="warn when a placed contig's coverage is at least this many times above or below its new "
                         "bin's length-weighted mean (default %(default)g)")

@@ -226,12 +226,15 @@ def test_bin_mean_coverage_length_weighted():
 # ---- in a run ----
 
 WCOLS = ["coverage_fold", "gc_z", "kmer_distance_ratio", "warnings"]
+# the context of flags and inclusions (2026-11-27), written with the warnings
+CCOLS = ["context_bin", "coverage_ratio", "gc_difference", "host_motifs_methylated", "host_motifs_unmethylated",
+         "host_motifs_no_sites"]
 
 
 def test_warnings_columns_on_placements_only(base_run):
     """On by default: the three magnitudes and the warnings for every placement, empty for other contigs."""
     t = base_run.table("contig_decisions.tsv")
-    assert t.columns[-4:] == WCOLS
+    assert t.columns[-10:] == WCOLS + CCOLS
     placed = t.filter(pl.col("status").is_in(["included", "moved"]))
     other = t.filter(~pl.col("status").is_in(["included", "moved"]))
     assert len(placed) >= 2 and placed["coverage_fold"].null_count() == 0
@@ -247,6 +250,15 @@ def test_warnings_columns_on_placements_only(base_run):
     res = json.loads((base_run.out / "params.json").read_text())["placement_warnings_result"]
     assert res["placements"] == len(placed) and set(res["warned"]) == {"coverage", "gc", "kmer"}
     assert "placement warnings:" in base_run.log and "nothing blocked" in base_run.log
+    # the context: on flags (own bin) and inclusions (target bin) only
+    ctx = t.filter(pl.col("context_bin").fill_null("") != "")
+    assert set(ctx["status"]) <= {"contaminant", "moved", "included"}
+    assert set(t.filter(pl.col("status").is_in(["contaminant", "moved", "included"]))["contig"]) == set(ctx["contig"])
+    mv = ctx.filter(pl.col("status") == "moved")
+    assert (mv["context_bin"] == mv["given_bin"]).all()
+    inc = ctx.filter(pl.col("status") == "included")
+    assert (inc["context_bin"] == inc["new_bin"]).all()
+    assert "flag context:" in base_run.log
 
 
 def _decision_files_without_warnings(run):
@@ -255,7 +267,7 @@ def _decision_files_without_warnings(run):
     for f in DECISION_FILES + ["bin_evidence.tsv"]:
         if f == "contig_decisions.tsv":
             t = pl.read_csv(run.out / f, separator="\t", infer_schema_length=0)  # all text: no reformatting
-            out[f] = t.drop([c for c in WCOLS if c in t.columns])
+            out[f] = t.drop([c for c in WCOLS + CCOLS if c in t.columns])
         else:
             out[f] = (run.out / f).read_bytes()
     return out
@@ -267,7 +279,7 @@ def test_off_is_the_table_without_the_columns_and_decisions_never_change(communi
     out = copy_cache(base_run, tmp_path / "off")
     off = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), placement_warnings=False)
     t = off.table("contig_decisions.tsv")
-    assert not set(WCOLS) & set(t.columns) and t.columns == base_run.table("contig_decisions.tsv").columns[:-4]
+    assert not set(WCOLS + CCOLS) & set(t.columns) and t.columns == base_run.table("contig_decisions.tsv").columns[:-len(WCOLS + CCOLS)]
     assert "placement_warnings_result" not in json.loads((off.out / "params.json").read_text())
     assert "placement warnings" not in off.log
     out = copy_cache(base_run, tmp_path / "all")

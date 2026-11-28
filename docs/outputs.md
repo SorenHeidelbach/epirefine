@@ -11,7 +11,7 @@ Everything EpiRefine writes into `--out`. For most uses you need only the first 
 | [`bin_evidence.tsv`, `host_profiles.tsv`, `motif_fit.tsv`](#bins-and-motifs) | What each bin's methylation looks like (`motif_fit.tsv` with `--motif-fit`). |
 | [`motif_groups.tsv`, `motif_noise.tsv`, `group_weights.tsv`, `detection_model.tsv`](#bins-and-motifs) | How the motifs were grouped, filtered and modelled. |
 | [`host_chunk_outliers.tsv`](#diagnostics) | Pieces of binned contigs that look foreign to their bin. |
-| [`calibration/`](#the-calibration-folder) | Eleven tables on the calibration of the probabilities. |
+| [`calibration/`](#the-calibration-folder) | Twelve tables on the calibration of the probabilities. |
 | [`params.json`](#paramsjson) | What the run was made with and what it fitted. |
 | [`unbinned_prior.tsv`](#unbinned_priortsv) | How often each motif group is methylated among the unbinned contigs: the model of a genome without a bin (not written with `--unknown-prior bins`). |
 | `cache/` | The site cache, reused by reruns (see `--cache-dir`). `manifest.json` holds its key (`inputs`), its part files (`parts`), `format` (2 since 0.12; missing in older caches) and `fingerprints` of the assembly and the pileup; `.lock` is the lock file runs share. |
@@ -52,6 +52,12 @@ One row per contig of the assembly.
 | `gc_z` | placements only: the contig's GC (G+C of A+C+G+T) minus the mean GC of 200 windows of the contig's length from the bin, divided by their standard deviation; empty when not assessable |
 | `kmer_distance_ratio` | placements only: the contig's tetranucleotide distance to the bin divided by the 99th percentile of the same 200 windows' distances to the rest of the bin (1 = at the edge of the bin's own range); empty when not assessable |
 | `warnings` | placements only: the warnings that fire, `;`-separated, in the order coverage, gc, kmer; empty when none ([format](#placement-warnings)) |
+| `context_bin` | flags (contaminant, moved) and inclusions only: the bin the next five columns refer to, the contig's own bin for a flag or move, the bin it is included into for an inclusion (absent with `--no-warnings`) |
+| `coverage_ratio` | the contig's coverage over `context_bin`'s length-weighted mean coverage (its contigs as given, the contig itself left out) |
+| `gc_difference` | the contig's GC minus `context_bin`'s (all its contigs as given, the contig left out), in percentage points |
+| `host_motifs_methylated` | of `context_bin`'s methylated motif groups (its level at least 0.5; groups dropped by the noise filter not counted), how many have sites on the contig that read methylated (the contig's level at least 0.5) |
+| `host_motifs_unmethylated` | how many have sites on the contig that read unmethylated: all of them unmethylated suggests another host (a flag on such a contig in a pure culture: a contaminant of the culture, or a plasmid that lost the host's methylation) |
+| `host_motifs_no_sites` | how many have no site on the contig: the host's motifs say nothing about it |
 
 ### Statuses
 
@@ -217,11 +223,17 @@ without its source contig (**test A**, the right answer is its bin), and against
 told from its nearest competitor ("distinct": the bin has no look-alike and the piece's expected log Bayes factor
 for its bin over the nearest other bin is at least 3). Pieces that overlap a 50 kb chunk the robust fit calls foreign
 to its bin are left out of the calibration (`foreign_excluded`). Lengths are in bp. `fragments.tsv`, `summary.tsv`,
-`reliability.tsv`, `temperature_by_length.tsv` and `assignability.tsv` are computed at the temperature and with the
-model of a genome without a bin that the decisions use: the community-only fit, also on runs where `params.json`
-holds `unknown_model_forced` (the 0.11 switch would have chosen relatives; with the deprecated `--relatives switch`
-they describe the switch's choice). `false_flag_rate.tsv` and `reliability_deployed.tsv` use the settings of the
-decisions.
+`reliability.tsv`, `temperature_by_length.tsv` and `assignability.tsv` are computed at the temperature the decisions
+use, with the model of a genome without a bin that the calibration fits: the community draw (the bins' own motif
+frequencies; the community-only fit, also on runs where `params.json` holds `unknown_model_forced`: the 0.11 switch
+would have chosen relatives; with the deprecated `--relatives switch` they describe the switch's choice).
+
+**Which genome without a bin each table uses.** With `--unknown-prior unbinned` (the default) the decisions score a
+genome without a bin with the model built from the unbinned contigs (`unbinned_prior.tsv`), not with the community
+draw. `false_flag_rate.tsv` and `reliability_deployed.tsv` use the decisions' share of unknown genomes, contamination
+rate and temperature, but the community draw as the genome without a bin, as the
+calibration does. Only `calibration_check.tsv` uses the genome without a bin that the decisions use. The tables can
+therefore disagree; with `--unknown-prior bins` all of them use the community draw.
 
 | Table | One row per | Columns |
 |---|---|---|
@@ -234,14 +246,23 @@ decisions.
 | `reliability.tsv` | test and probability bin of width 0.1 | `test` (`A` or `B`, all kept pieces, calibrated temperature, reference share 0.1), `conf_lo`, `conf_hi` (the bin), `n`, `mean_confidence` (mean probability of the most probable label), `accuracy` (share whose most probable label is right) |
 | `assignability.tsv` | class of expected evidence | `expected_log_bf_lo`, `expected_log_bf_hi` (the class of `expected_log_bf_vs_nearest`: below 0.5, 0.5-1, 1-2, 2-3, 3-5, 5-10, 10 and more), `n`, `accuracy`, `mean_confidence`, `set95_mean_size` (test A), `mean_observed_log_bf_true_vs_nearest` (the observed log Bayes factor of the right bin over the best other bin, divided by the temperature). Shows whether the expected evidence, computed without looking at methylation, predicts accuracy |
 | `lookalikes.tsv` | bin | `bin`, `nearest_bin` (the bin with the closest fingerprint), `max_phi_difference` (the largest difference of mean methylated fraction between the two over motif groups), `has_lookalike` (that difference is below 0.15: the two cannot be told apart, and the bin's pieces are left out of test B) |
-| `false_flag_rate.tsv` | piece length (`all` = every length) and set of pieces | `length`, `fragments` (`all` pieces, or those `kept` by the calibration), `n`, `median_sites`, `mean_p_foreign` (mean probability of being foreign when each piece is judged as a binned contig of its own bin, at the run's share of unknown genomes, contamination rate and temperature), `rate_p_foreign_above_threshold` (share at or above `--contamination-threshold`), `rate_gate_passed` (share that clears `--min-methylome-difference`), `false_flag_rate` (share meeting both: true members that would be flagged), `false_flags` (their number) |
-| `reliability_deployed.tsv` | test, piece length and probability bin of width 0.1 | `test`: `A_any_candidate` (every candidate's probability in test A; observed = it is the right one), `A_map` (the most probable label; observed = it is right), `B_unknown` (the probability of "unknown" in test B on the distinct pieces; observed = 1); `length`, `p_lo`, `p_hi` (the bin), `n`, `mean_p` (mean predicted probability), `observed` (observed share). At the share of unknown genomes and the temperature used for the decisions |
+| `false_flag_rate.tsv` | piece length (`all` = every length) and set of pieces | `length`, `fragments` (`all` pieces, or those `kept` by the calibration), `n`, `median_sites`, `mean_p_foreign` (mean probability of being foreign when each piece is judged as a binned contig of its own bin, at the run's share of unknown genomes, contamination rate and temperature), `rate_p_foreign_above_threshold` (share at or above `--contamination-threshold`), `rate_gate_passed` (share that clears `--min-methylome-difference`), `false_flag_rate` (share meeting both: true members that would be flagged), `false_flags` (their number). The genome without a bin is the community draw, not the model the decisions use ([above](#the-calibration-folder)) |
+| `calibration_check.tsv` | test and piece length (and `all`) | calibration where calls are made: the kept pieces whose top probability lies in [`p_lo`, `p_hi`) = [0.9, 0.999), at the temperature, share of unknown genomes and unknown-genome model of the decisions. `test`: `A` (bin present; right answer the piece's bin), `B` (bin removed, the distinct pieces of the temperature fit; right answer unknown), `B_all` (bin removed, every kept piece, look-alike bins included); `pieces`, `observed_errors` (top label wrong), `expected_errors` (sum of 1 - top probability), `observed_over_expected` with `lo95`, `hi95` (percentile interval over 1,000 resamples of the source bins), `top_source_bins` and `top_wrong_winners` (the three bins with most errors, `bin:count`). The genome without a bin is the one the decisions use. Report only ([how to read it](#reading-the-calibration-check)) |
+| `reliability_deployed.tsv` | test, piece length and probability bin of width 0.1 | `test`: `A_any_candidate` (every candidate's probability in test A; observed = it is the right one), `A_map` (the most probable label; observed = it is right), `B_unknown` (the probability of "unknown" in test B on the distinct pieces; observed = 1); `length`, `p_lo`, `p_hi` (the bin), `n`, `mean_p` (mean predicted probability), `observed` (observed share). At the share of unknown genomes and the temperature used for the decisions, with the community draw as the genome without a bin, not the model the decisions use ([above](#the-calibration-folder)) |
 
 `false_flag_rate.tsv` brackets the false-flag rate: the `kept` row leaves out the pieces of chunks the robust fit
 calls foreign (a lower bound), the `all` row counts them (an upper bound: where a bin really holds foreign contigs,
 their pieces are correctly flagged and counted here as false). On the development benchmarks 0 of 5,723 kept member
 pieces of the training communities would have been flagged (development data), so a clearly higher rate means flags
 in this sample deserve a second look; no threshold for it has been validated.
+
+#### Reading the calibration check
+
+The probabilities are calibrated on pieces cut from the binned genomes, not on genomes without a bin: test B only
+removes a piece's own bin, which is not the same as a genome that never had a bin, so `calibration_check.tsv` says
+how well the probabilities fit pieces of binned genomes, and nothing direct about contigs of genomes without a bin.
+In each row, an `observed_over_expected` near 1 means the probabilities in [0.9, 0.999) match the errors on those
+pieces, and an interval (`lo95`, `hi95`) wholly above 1 means more errors than the probabilities say.
 
 ## `params.json`
 

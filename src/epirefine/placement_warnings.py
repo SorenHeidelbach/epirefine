@@ -77,3 +77,53 @@ def format_warnings(items: list[str]) -> str:
 def parse_warnings(cell: str) -> dict[str, str]:
     """name -> magnitude text of a warnings cell (the inverse of format_warnings; for readers and tests)."""
     return dict(item.split("=", 1) for item in cell.split(";") if item) if cell else {}
+
+
+def flag_context(i_ref: np.ndarray, ref_bin: np.ndarray, coverage: np.ndarray, lengths: np.ndarray, gc: np.ndarray,
+                 given: np.ndarray, n_bins: int, bin_methylated: np.ndarray, n_sites_group: np.ndarray,
+                 phi_contig: np.ndarray) -> dict:
+    """Context of flags and placements (contig-model review 2026-11-27, genomics critique rank 2; user list item 8:
+    "Beside each flag: coverage ratio, GC difference, and whether the host's motifs are unmethylated or absent").
+    Reported only, nothing blocked.
+
+    For the contigs i_ref, each against the bin ref_bin[i] (its own bin for a flag or move, the bin it is placed into
+    for an inclusion), with the contig itself left out of the bin's numbers:
+      coverage_ratio   the contig's coverage over the bin's length-weighted mean coverage (contigs as given, coverage
+                       0 left out, as bin_mean_coverage);
+      gc_difference    the contig's GC minus the bin's (G+C over A+C+G+T of all its contigs as given), in percentage
+                       points;
+      host_motifs_methylated / _unmethylated / _no_sites   of the bin's methylated motif groups (bin_methylated
+                       [H, M]), how many have sites on the contig that read methylated (the contig's level >= 0.5),
+                       that read unmethylated, and how many have no site on the contig. All of a bin's motifs
+                       unmethylated with sites present suggests another host (or a contaminant of the culture); all
+                       without sites says nothing about the host either way.
+    Returns arrays over all contigs (NaN / -1 outside i_ref)."""
+    n = len(coverage)
+    cov = np.asarray(coverage, float)
+    L = np.asarray(lengths, float)
+    out = {"coverage_ratio": np.full(n, np.nan), "gc_difference": np.full(n, np.nan),
+           "host_motifs_methylated": np.full(n, -1), "host_motifs_unmethylated": np.full(n, -1),
+           "host_motifs_no_sites": np.full(n, -1)}
+    use_c = (given >= 0) & np.isfinite(cov) & (cov > 0)
+    cnum = np.bincount(given[use_c], weights=cov[use_c] * L[use_c], minlength=n_bins)
+    cden = np.bincount(given[use_c], weights=L[use_c], minlength=n_bins)
+    use_g = (given >= 0) & np.isfinite(gc)
+    gnum = np.bincount(given[use_g], weights=gc[use_g] * L[use_g], minlength=n_bins)
+    gden = np.bincount(given[use_g], weights=L[use_g], minlength=n_bins)
+    for i in np.asarray(i_ref, np.int64):
+        b = int(ref_bin[i])
+        if b < 0:
+            continue
+        own = given[i] == b
+        cn, cd = cnum[b] - (cov[i] * L[i] if own and use_c[i] else 0.0), cden[b] - (L[i] if own and use_c[i] else 0.0)
+        if cd > 0 and cn > 0 and np.isfinite(cov[i]):
+            out["coverage_ratio"][i] = cov[i] / (cn / cd)
+        gn, gd = gnum[b] - (gc[i] * L[i] if own and use_g[i] else 0.0), gden[b] - (L[i] if own and use_g[i] else 0.0)
+        if gd > 0 and np.isfinite(gc[i]):
+            out["gc_difference"][i] = 100.0 * (gc[i] - gn / gd)
+        m = bin_methylated[b]
+        has = n_sites_group[i] > 0
+        out["host_motifs_methylated"][i] = int((m & has & (phi_contig[i] >= 0.5)).sum())
+        out["host_motifs_unmethylated"][i] = int((m & has & (phi_contig[i] < 0.5)).sum())
+        out["host_motifs_no_sites"][i] = int((m & ~has).sum())
+    return out
