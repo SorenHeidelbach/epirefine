@@ -64,11 +64,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--min-evidence", type=float, default=3.0,
                    help="contigs whose expected methylation evidence (log Bayes factor of their bin against a random "
                         "community genome) is below this get status no_methylation_evidence instead of kept/unbinned")
-    g.add_argument("--min-contig-coverage", type=float, default=5.0,
-                   help="contigs whose median reads per motif site is below this get no decision (neither "
-                        "flagged nor included; status low_coverage) and give no calibration fragments; 0 decides all")
-    g.add_argument("--min-contig-length", type=int, default=1000,
-                   help="contigs shorter than this get no decision (status too_short); 0 decides all")
+    g.add_argument("--min-contig-coverage", type=float, default=10.0,
+                   help="contigs whose coverage (median reads per motif site, in this sample) is below this get no "
+                        "call (neither flagged nor included; status low_coverage); 0 decides all. Up to 0.12: 5")
+    g.add_argument("--min-contig-length", type=int, default=5000,
+                   help="contigs shorter than this (bp) get no call (status too_short); 0 decides all. Up to 0.12: 1000")
+    g.add_argument("--estimate-min-coverage", type=float, default=None,
+                   help="contigs the model learns from (calibration pieces, unbinned-genome prior, unknown share, "
+                        "contamination rate) need at least this coverage (default: 5, or --min-contig-coverage if lower). "
+                        "Contigs between this and --min-contig-coverage are used by the estimates but get no call")
+    g.add_argument("--estimate-min-length", type=int, default=None,
+                   help="the same for length (bp; default: 1000, or --min-contig-length if lower)")
     g.add_argument("--min-cov", type=int, default=1,
                    help="use a motif site only when it has at least this many reads (per site; not to be confused "
                         "with --min-contig-coverage, the median over a contig's sites)")
@@ -292,7 +298,8 @@ def main(argv=None):
                 grid_size=a.grid_size, p_unknown=a.p_unknown, contamination_threshold=a.contamination_threshold,
                 include_threshold=a.include_threshold, min_methylome_difference=a.min_methylome_difference,
                 max_redundancy=a.max_redundancy, min_evidence=a.min_evidence, min_contig_coverage=a.min_contig_coverage,
-                min_contig_length=a.min_contig_length, motif_noise_filter=not a.no_motif_noise_filter,
+                min_contig_length=a.min_contig_length, estimate_min_coverage=a.estimate_min_coverage,
+                estimate_min_length=a.estimate_min_length, motif_noise_filter=not a.no_motif_noise_filter,
                 group_weights=not a.no_group_weights, regional_model=not a.no_regional_model,
                 include_threshold_unmethylated=a.include_threshold_unmethylated, do_calibrate=not a.no_calibrate,
                 frag_lengths=a.frag_lengths, frags_per_bin=a.frags_per_bin, frag_budget=a.frag_budget, tau=a.tau,

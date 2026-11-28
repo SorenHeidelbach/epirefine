@@ -43,9 +43,11 @@ def sisters_run(sisters, tmp_path_factory) -> Run:
 
 @pytest.fixture(scope="session")
 def sisters_bins_run(sisters, sisters_run, tmp_path_factory) -> Run:
-    """The sister community with --unknown-prior bins (option E as released in 0.12.0), from sisters_run's cache."""
+    """The sister community with --unknown-prior bins and the contig gates of 0.12 (5x, 1 kb): option E as released in
+    0.12.0, from sisters_run's cache."""
     out = copy_cache(sisters_run, tmp_path_factory.mktemp("sisters_bins") / "out")
-    return run_pipeline(**sisters.args(out), cache_dir=str(out / "cache"), unknown_prior="bins")
+    return run_pipeline(**sisters.args(out), cache_dir=str(out / "cache"), unknown_prior="bins",
+                        min_contig_coverage=5.0, min_contig_length=1000)
 
 
 @pytest.fixture(scope="session")

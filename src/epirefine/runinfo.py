@@ -223,16 +223,17 @@ def check_settings(a: dict) -> None:
     need(a["temperature"] is None or a["temperature"] > 0, f"--temperature must be positive, got {a['temperature']}")
 
 
-def check_calibration_contigs(lengths_ok: list[int], n_binned: int, min_contig_coverage: float, frag_lengths) -> None:
+def check_calibration_contigs(lengths_ok: list[int], n_binned: int, estimate_min_coverage: float, frag_lengths) -> None:
     """Calibration cuts pseudo-contigs from binned contigs with enough coverage (their lengths: lengths_ok):
     there must be one at least as long as the shortest piece."""
     shortest, n_covered = min(frag_lengths), len(lengths_ok)
     if not any(L >= shortest for L in lengths_ok):
         raise InputError(
             f"no calibration fragments: calibration needs at least one binned contig with median coverage >= "
-            f"{min_contig_coverage:g} reads per motif site (--min-contig-coverage) and length >= {shortest} bp (the "
+            f"{estimate_min_coverage:g} reads per motif site (--estimate-min-coverage, by default the smaller of 5 and "
+            f"--min-contig-coverage) and length >= {shortest} bp (the "
             f"shortest of --frag-lengths). Of {n_binned} binned contigs, {n_covered} have that coverage and "
-            f"{sum(L >= shortest for L in lengths_ok)} of those that length. Lower --min-contig-coverage or "
+            f"{sum(L >= shortest for L in lengths_ok)} of those that length. Lower --estimate-min-coverage or "
             f"--frag-lengths, or run with --no-calibrate (uncalibrated probabilities).")
 
 

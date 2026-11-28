@@ -44,7 +44,7 @@ One row per contig of the assembly.
 | `p_unknown` | probability that the contig comes from a genome without a bin |
 | `credible_set_95` | the smallest set of bins (and `unknown`) that together hold 95% of the probability; one entry = a clear answer, several = methylation cannot decide between them |
 | `expected_evidence` | how much methylation evidence (nats) the contig is expected to carry for its bin (its input bin; for an unbinned contig, its best-scoring bin) against a random genome of the community, computed from its sites and read counts only and divided by the run's temperature; below `--min-evidence` (3), a contig that would be kept or unbinned gets no call (status no_methylation_evidence) |
-| `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site (["5x" below](#coverage-and-5x)); 0 for a contig without motif sites; below `--min-contig-coverage` (5) it is not judged |
+| `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site ([below](#coverage-and-the-two-gates)); 0 for a contig without motif sites; below `--min-contig-coverage` (10) it gets no call |
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
 
@@ -61,19 +61,27 @@ One row per contig of the assembly.
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
 | `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
-| `low_coverage` | `coverage` below `--min-contig-coverage` (5): no call | binned: yes, unchanged |
-| `too_short` | shorter than `--min-contig-length` (1 kb): no call | binned: yes, unchanged |
+| `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
+| `too_short` | shorter than `--min-contig-length` (5 kb; 1 kb up to 0.12): no call | binned: yes, unchanged |
 
-`low_coverage` and `too_short` contigs take no part in any estimate; `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
+`low_coverage` and `too_short` contigs get no call and no `p_contaminant`. Those at or above the estimate gate
+(`--estimate-min-coverage` 5 and `--estimate-min-length` 1 kb) still enter the estimates (unknown share, contamination
+rate, unbinned-genome prior, calibration pieces); those below it take no part in any estimate. `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
 
-### Coverage and "5x"
+### Coverage and the two gates
 
-`coverage` and `--min-contig-coverage` count valid calls per motif site, not read depth. For each motif site the
+Two gates use `coverage` and length. The call gate (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp; since
+0.13) decides which contigs may get a call. The estimate gate (`--estimate-min-coverage` 5, `--estimate-min-length`
+1,000 bp; the single gate of 0.12) decides which contigs the model learns from. Raising the call gate therefore
+removes calls but does not change the unknown share, the contamination rate, the temperature or any other estimate.
+Coverage is the contig's own coverage in the sample that is run (no thinning, no genome-level value), counted as below.
+
+`coverage`, `--min-contig-coverage` and `--estimate-min-coverage` count valid calls per motif site, not read depth. For each motif site the
 pileup's valid calls (`N_valid`, column 10 of modkit's bedMethyl) are summed over the rows that belong to the site;
 the contig's `coverage` is the median of these sums over all its motif sites (every motif group, including groups
 the noise filter drops). With the default `--strand-sites sum`, a site of a palindromic motif (such as GATC), or of
 a motif listed with its reverse complement, holds both strands, so its count is the valid calls of both strands
-summed; a site of any other motif is one strand. "5x" (the default cut-off) therefore means a median of 5 valid
+summed; a site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
 calls per site: at a given read depth a palindromic site counts about twice what a one-strand site counts, and the
 median mixes the two kinds in the proportions the contig's motifs have. Valid calls exclude reads that modkit
 filtered or could not call at the site, so they are below the read depth. With `--strand-sites auto` the sites
@@ -227,7 +235,8 @@ string `"inf"` (a `tau` of `"inf"` means no variation between a contig and its b
 **Every option as given**, under the name of the command-line option with underscores. Decisions:
 `contamination_threshold`, `min_methylome_difference`, `include_threshold`, `include_threshold_unmethylated`,
 `max_redundancy`, and `p_unknown_given` (`--p-unknown`). Which contigs are judged: `min_evidence`,
-`min_contig_coverage`, `min_contig_length`, `min_cov`. Motifs: `group_weights` (false with `--no-group-weights`),
+`min_contig_coverage`, `min_contig_length`, `estimate_min_coverage` and `estimate_min_length` (`null` when not given),
+`min_cov`; `estimate_gate_used` holds the estimate gate the run used, as [coverage, length]. Motifs: `group_weights` (false with `--no-group-weights`),
 `motif_noise_filter` (false with `--no-motif-noise-filter`), `min_jaccard`, `noise_max_off_share`, `shared_sites`,
 `complement_pairs`, `strand_sites`, `group_sample_bp` (`--group-sample-mb` in bp). Long contigs: `regional_model`
 (false with `--no-regional-model`), `chunk_size`. Model and calibration: `variation`,

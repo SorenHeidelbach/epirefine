@@ -41,5 +41,5 @@ def test_example_runs_end_to_end(base_run, tmp_path):
     # what getting-started.md says to expect
     assert run.log_counts() == {"flagged": 6, "testable": 42, "included": 6, "unbinned": 13, "moved": 4}
     status = run.table("contig_decisions.tsv")["status"].value_counts()
-    assert dict(status.iter_rows()) == {"kept": 35, "included": 6, "moved": 4, "contaminant": 2, "unbinned": 5,
-                                        "redundant": 1, "low_coverage": 1, "too_short": 1, "sole_contig_of_bin": 1}
+    assert dict(status.iter_rows()) == {"kept": 29, "included": 6, "moved": 4, "contaminant": 2, "unbinned": 5,
+                                        "redundant": 1, "low_coverage": 1, "too_short": 7, "sole_contig_of_bin": 1}

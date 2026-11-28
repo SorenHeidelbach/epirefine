@@ -16,8 +16,8 @@ calibrated on pieces cut from the sample's own bins; very long contigs remain ov
 Bacteria methylate short DNA motifs everywhere in the cell, on the chromosome and usually on its plasmids and
 phages as well, and nanopore reads record that methylation. The set of methylated motifs is therefore a signature of
 the genome a contig comes from. It is measured separately from the sequence composition and coverage that binners
-use, so it can catch errors they miss, but it is not fully independent of them: decisions need at least 5x
-coverage, and in bins without methylated motifs the remaining signal follows GC content.
+use, so it can catch errors they miss, but it is not fully independent of them: calls need at least 10x
+coverage and 5 kb, and in bins without methylated motifs the remaining signal follows GC content.
 
 **Contents:** [Install](#install) · [Quick start](#quick-start) · [What you get](#what-you-get) ·
 [Documentation](#documentation) · [When to trust it](#when-to-trust-it) · [Citing](#citing)
@@ -117,9 +117,9 @@ described in [docs/outputs.md](https://github.com/SorenHeidelbach/epirefine/blob
   training communities (development) it found 94.8% of the contaminants with a flag precision of 100% and put back
   89.6% of the removed contigs ([benchmarks/results.tsv](https://github.com/SorenHeidelbach/epirefine/blob/main/benchmarks/results.tsv)).
   No evaluation on data held out from development has been run yet; the manuscript will report it.
-- **It declines rather than guesses.** Contigs below 5x coverage, shorter than 1 kb or without informative
-  methylation get no call. On a complex fecal sample (a development sample, version 0.8.0) that was 76% of the
-  contigs and 31% of the assembled sequence. If the calibration finds no usable temperature (it ends at the cap of
+- **It declines rather than guesses.** Contigs below 10x coverage, shorter than 5 kb (the defaults since 0.13;
+  5x and 1 kb before) or without informative methylation get no call. On a complex fecal sample (a development
+  sample) the 10x and 5 kb limits leave 13% of the contigs and 48% of the assembled sequence to be judged. If the calibration finds no usable temperature (it ends at the cap of
   its grid), the run makes no call at all and says so in the log.
 - **Results depend on the motif table**, and on whether unbinned genomes share a bin's methylation (their contigs
   are then placed in that bin, and more short contigs get no call); see

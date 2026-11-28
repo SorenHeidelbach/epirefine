@@ -2,7 +2,8 @@
 
 EpiRefine turns the reads at motif sites into a probability for every contig and every bin, in six steps. Every
 model parameter is estimated from your own sample; nothing is trained elsewhere. The decision thresholds (for
-example 0.5 to flag, 0.9 to include, 5 reads per site) are fixed defaults that were chosen during development.
+example 0.5 to flag, 0.9 to include) are fixed defaults that were chosen during development; calls need 10 reads per
+site and 5 kb (a user choice of 2026-11-26, the gate at which the benchmarks report).
 
 [The idea](#the-idea) · [1. Motif sites](#1-motif-sites) · [2. Basecaller noise](#2-basecaller-noise) ·
 [3. A contig's methylation](#3-a-contigs-methylation) · [4. Bin fingerprints](#4-bin-fingerprints) ·
@@ -118,7 +119,7 @@ contaminants from the binned contigs. Then:
 | **Moved** | flagged, and one other bin has P ≥ 0.9 |
 | **Included** | unbinned, and one bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin |
-| **No call** | coverage below 5 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-5x)), shorter than 1 kb, or too little methylation to tell bins apart (`no_methylation_evidence`) |
+| **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or too little methylation to tell bins apart (`no_methylation_evidence`) |
 
 The second condition for a flag keeps many small, consistent shifts (variation within one genome) from adding up to
 a flag: a different genome usually differs by a whole motif, methylated in one and not in the other. The stricter
@@ -142,9 +143,9 @@ stretches are reported (`foreign_segments`). Nothing is split.
 
 ## Limits
 
-- **Coverage and length.** Decisions need about 5 reads per motif site and enough sites; on a complex fecal sample
-  (version 0.8.0) 76% of the contigs and 31% of the sequence got no decision, including half of the unbinned plasmids and most
-  binned plasmids and viruses.
+- **Coverage and length.** Calls need 10 reads per motif site, 5 kb and enough sites (5 reads and 1 kb up to 0.12);
+  on a complex fecal development sample these limits leave 13% of the contigs and 48% of the sequence to be judged
+  (25% and 69% at 5x and 1 kb), and most plasmids and viruses get no call.
 - **Genomes with the same methylation**, such as very close strains, cannot be told apart. When both have bins,
   EpiRefine keeps several bins in the credible set or leaves the contig where it is. When only one has a bin, the
   contigs of the other are placed into that bin, because a genome without a bin is modelled as a random genome of
