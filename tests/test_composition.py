@@ -1,13 +1,16 @@
-"""The tetranucleotide composition check on placements (--kmer-check, composition.py)."""
+"""Placement warnings: the composition measures (composition.py), the warning format (placement_warnings.py) and
+the columns of a run; the warnings never change a decision."""
 from __future__ import annotations
 
 import json
 
 import numpy as np
+import polars as pl
 import pytest
 
 from epirefine import composition as C
-from helpers import copy_cache, run_pipeline
+from epirefine import placement_warnings as PW
+from helpers import DECISION_FILES, copy_cache, run_pipeline
 
 
 def markov_genome(length: int, seed: int, gc: float, order3_skew: float = 0.0) -> np.ndarray:
@@ -39,10 +42,17 @@ def genomes():
 
 
 def _bin(seq: np.ndarray, contig_len: int):
-    ix = [C.tetra_index(seq[a:a + contig_len]) for a in range(0, len(seq), contig_len)]
-    ix = [x for x in ix if len(x)]
+    codes = [seq[a:a + contig_len] for a in range(0, len(seq), contig_len)]
+    codes = [x for x in codes if len(x) >= 4]
+    ix = [C.tetra_index(x) for x in codes]
     total = np.sum([np.bincount(x, minlength=C.N_CANON + 1)[:C.N_CANON] for x in ix], axis=0)
-    return ix, total
+    return codes, ix, total
+
+
+def _m(contig: np.ndarray, b, rng, **kw) -> dict:
+    """measure_one of an encoded contig against a bin made by _bin."""
+    codes, ix, total = b
+    return C.measure_one(contig, C.tetra_index(contig), len(contig), codes, ix, total, rng, **kw)
 
 
 def test_canonical_index_merges_reverse_complements():
@@ -56,91 +66,91 @@ def test_canonical_index_merges_reverse_complements():
     assert (C.tetra_index(s) == C.N_CANON).sum() == 4
 
 
+def test_gc_fraction_counts_acgt_only():
+    s = np.array([0, 1, 2, 3, 4, 4, 1, 1], np.uint8)      # A C G T N N C C
+    assert C.gc_fraction(s, 0, 8) == pytest.approx(4 / 6)
+    assert C.gc_fraction(s, 4, 2) != C.gc_fraction(s, 4, 2)  # only N: NaN
+
+
 def test_single_contig_bin_gives_windows_along_its_contig():
     rng = np.random.default_rng(1)
-    contig = rng.integers(0, 4, 2_000_000).astype(np.uint8)  # holds 22 disjoint windows of 90 kb
-    ix, total = _bin(contig, len(contig))
-    piece = rng.integers(0, 4, 10_000).astype(np.uint8)
-    r = C.check_one(C.tetra_index(piece), 10_000, ix, total, np.random.default_rng(2))
-    assert r["status"] in (C.PASSED, C.BLOCKED) and r["windows"] == 200 and r["window_length"] == 10_000
+    b = _bin(rng.integers(0, 4, 2_000_000).astype(np.uint8), 2_000_000)  # holds 22 disjoint windows of 90 kb
+    r = _m(rng.integers(0, 4, 10_000).astype(np.uint8), b, np.random.default_rng(2))
+    assert r["assessable"] and r["windows"] == 200 and r["window_length"] == 10_000
+    assert np.isfinite(r["gc_z"]) and np.isfinite(r["ratio"])
     # below twice the cap: the whole contig against bin windows of its own length (up to 2 x 50 kb)
-    r = C.check_one(C.tetra_index(rng.integers(0, 4, 90_000).astype(np.uint8)), 90_000, ix, total,
-                    np.random.default_rng(2))
+    r = _m(rng.integers(0, 4, 90_000).astype(np.uint8), b, np.random.default_rng(2))
     assert (r["window_length"], r["contig_windows"]) == (90_000, 1)
     # from twice the cap: windows of the cap from both
-    r = C.check_one(C.tetra_index(rng.integers(0, 4, 100_000).astype(np.uint8)), 100_000, ix, total,
-                    np.random.default_rng(2))
+    r = _m(rng.integers(0, 4, 100_000).astype(np.uint8), b, np.random.default_rng(2))
     assert (r["window_length"], r["contig_windows"], r["windows"]) == (50_000, 2, 200)
     assert r["ratio"] == pytest.approx(r["distance"] / r["threshold"])
 
 
 def test_bin_too_small_is_not_assessable():
-    """No shortened windows: a bin that cannot hold 20 disjoint windows of the length used is not assessable."""
+    """A bin that cannot hold 20 disjoint windows of the length used is not assessable: no ratio, no GC z."""
     rng = np.random.default_rng(1)
-    ix, total = _bin(rng.integers(0, 4, 95_000).astype(np.uint8), 95_000)  # 19 windows of 5 kb
-    r = C.check_one(C.tetra_index(rng.integers(0, 4, 5000).astype(np.uint8)), 5000, ix, total, np.random.default_rng(0))
-    assert r["status"] == C.NOT_ASSESSABLE and r["windows"] == 0 and np.isnan(r["percentile"]) and np.isnan(r["ratio"])
+    b = _bin(rng.integers(0, 4, 95_000).astype(np.uint8), 95_000)  # 19 windows of 5 kb
+    r = _m(rng.integers(0, 4, 5000).astype(np.uint8), b, np.random.default_rng(0))
+    assert not r["assessable"] and r["windows"] == 0 and np.isnan(r["ratio"]) and np.isnan(r["gc_z"])
     assert C.window_length(5000, np.array([95_000])) == 0
     assert C.window_length(5000, np.array([100_000])) == 5000
     assert C.window_length(5000, np.array([50_000, 49_999])) == 0           # 10 + 9
     assert C.window_length(120_000, np.array([1_000_000])) == 50_000       # 20 windows of the cap
     assert C.window_length(90_000, np.array([1_000_000])) == 0             # 11 windows of 90 kb
+    # no contig of the bin as long as the contig: no window fits (windows are never shortened)
+    b = _bin(rng.integers(0, 4, 240_000).astype(np.uint8), 30_000)
+    assert not _m(rng.integers(0, 4, 40_000).astype(np.uint8), b, np.random.default_rng(0))["assessable"]
 
 
-def test_margin_blocks_only_serious_outliers(genomes):
-    """The margin scales the threshold: a check blocked at margin 1 with ratio r passes at any margin >= r; the
-    100th percentile is the maximum of the bin's windows."""
+def test_foreign_is_far_and_own_pieces_inside_the_bin_range(genomes):
+    """Pieces held out of the bin's own genome lie beyond the 99th percentile of the bin's windows (ratio > 1) in
+    about 1.5% of cases (by construction); pieces of a genome with other 4-mer preferences lie beyond it."""
     own, foreign = genomes
-    ix, total = _bin(own[:1_200_000], 60_000)
-    f = foreign[:20_000]
-    r1 = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=99, margin=1)
-    rr = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=99, margin=r1["ratio"])
-    assert r1["status"] == C.BLOCKED and rr["status"] == C.PASSED and rr["ratio"] == r1["ratio"]
-    m = C.check_one(C.tetra_index(f), 20_000, ix, total, np.random.default_rng(4), percentile=100, margin=1)
-    assert m["threshold"] >= r1["threshold"] and m["percentile"] == r1["percentile"]
-
-
-def test_foreign_is_blocked_and_own_pieces_about_one_percent(genomes):
-    """Pieces held out of the bin's own genome are blocked in about 1% of checks (by construction: the reference
-    windows are pieces of the same genome); pieces of a genome with other 4-mer preferences are blocked."""
-    own, foreign = genomes
-    bin_seq = own[:1_200_000]          # the bin: the first 1.2 Mb in 60 kb contigs
-    held = own[1_200_000:]             # held-out part of the same genome
-    ix, total = _bin(bin_seq, 60_000)
+    b = _bin(own[:1_200_000], 60_000)
+    held = own[1_200_000:]
     rng = np.random.default_rng(5)
-    rates = {}
     for L, n in ((5000, 300), (20_000, 150), (50_000, 60), (200_000, 60)):
-        own_b = for_b = 0
-        kw = dict(percentile=99, margin=1)  # the first setting: these synthetic genomes are separated at any margin
+        own_out = for_out = 0
         for _ in range(n):
             a = int(rng.integers(0, len(held) - L))
-            r = C.check_one(C.tetra_index(held[a:a + L]), L, ix, total, rng, **kw)
+            r = _m(held[a:a + L], b, rng)
             assert r["contig_windows"] == (4 if L == 200_000 else 1) and r["window_length"] == min(L, C.MAX_WINDOW)
-            assert np.isfinite(r["ratio"])
-            own_b += r["status"] == C.BLOCKED
+            own_out += r["ratio"] > 1
             a = int(rng.integers(0, len(foreign) - L))
-            for_b += C.check_one(C.tetra_index(foreign[a:a + L]), L, ix, total, rng, **kw)["status"] == C.BLOCKED
-        rates[L] = (100 * own_b / n, 100 * for_b / n)
-    print("false-block rate on own pieces / block rate on foreign pieces (%):", rates)
-    for L, (o, f) in rates.items():
-        assert o <= 4.0, (L, o)
-        assert f >= 90.0, (L, f)
+            for_out += _m(foreign[a:a + L], b, rng)["ratio"] > 1
+        assert 100 * own_out / n <= 4.0, (L, own_out)
+        assert 100 * for_out / n >= 90.0, (L, for_out)
+
+
+def test_gc_z_of_own_and_foreign_gc(genomes):
+    """GC z against the bin's windows of the same length: own pieces near 0, a genome of other GC far out, with
+    its sign."""
+    own, _ = genomes
+    b = _bin(own[:1_200_000], 60_000)
+    z = [_m(own[1_200_000 + k * 20_000:1_200_000 + (k + 1) * 20_000], b, np.random.default_rng(k))["gc_z"]
+         for k in range(10)]
+    assert max(abs(x) for x in z) < 4
+    low = markov_genome(20_000, seed=9, gc=0.45)
+    high = markov_genome(20_000, seed=10, gc=0.75)
+    assert _m(low, b, np.random.default_rng(0))["gc_z"] < -4 < 4 < _m(high, b, np.random.default_rng(0))["gc_z"]
+    # a long contig: the median GC of its windows of the cap
+    r = _m(markov_genome(150_000, seed=11, gc=0.45), b, np.random.default_rng(0))
+    assert r["contig_windows"] == 3 and r["gc_z"] < -4
 
 
 def test_long_contig_two_samples(genomes):
-    """A contig of 400 kb into a single-contig bin of 1.2 Mb: windows of the cap (50 kb) from both; the bin holds
-    24 of them, so the window keeps the cap; the median of the contig's 8 window distances is compared with the
-    99th percentile of 200 of the bin's windows."""
+    """A contig of 400 kb into a single-contig bin of 1.2 Mb: windows of the cap (50 kb) from both; the median of
+    the contig's 8 window distances against the 99th percentile of 200 of the bin's windows."""
     own, foreign = genomes
-    ix, total = _bin(own[:1_200_000], 1_200_000)
+    b = _bin(own[:1_200_000], 1_200_000)
     held = own[1_200_000:]
-    r = C.check_one(C.tetra_index(held), len(held), ix, total, np.random.default_rng(0))
+    r = _m(held, b, np.random.default_rng(0))
     assert (r["window_length"], r["contig_windows"], r["windows"]) == (50_000, 8, 200)
-    assert r["status"] == C.PASSED
-    f = C.check_one(C.tetra_index(foreign), len(foreign), ix, total, np.random.default_rng(0))
-    assert f["status"] == C.BLOCKED and f["percentile"] == 100.0
-    # a smaller cap: more, shorter windows
-    r = C.check_one(C.tetra_index(held), len(held), ix, total, np.random.default_rng(0), max_window=25_000)
+    assert r["ratio"] < 1.5
+    f = _m(foreign, b, np.random.default_rng(0))
+    assert f["ratio"] > 2 and f["percentile"] == 100.0
+    r = _m(held, b, np.random.default_rng(0), max_window=25_000)
     assert (r["window_length"], r["contig_windows"]) == (25_000, 16)
 
 
@@ -162,150 +172,145 @@ def test_same_result_for_any_thread_count_and_order(genomes):
     asm = _Asm(seqs)
     members = {0: list(range(0, 4)), 1: list(range(4, 8))}
     cands = [(8 + k, k % 2) for k in range(12)]
-    one = C.composition_check(asm, cands, members, asm.names, ["A", "B"], seed=1, threads=1)
-    four = C.composition_check(asm, cands, members, asm.names, ["A", "B"], seed=1, threads=4)
+    one = C.composition_measures(asm, cands, members, asm.names, ["A", "B"], seed=1, threads=1)
+    four = C.composition_measures(asm, cands, members, asm.names, ["A", "B"], seed=1, threads=4)
     perm = np.random.default_rng(0).permutation(len(cands))
-    shuf = C.composition_check(asm, [cands[i] for i in perm], members, asm.names, ["A", "B"], seed=1, threads=3)
+    shuf = C.composition_measures(asm, [cands[i] for i in perm], members, asm.names, ["A", "B"], seed=1, threads=3)
     back = [None] * len(cands)
     for j, i in enumerate(perm):
         back[i] = shuf[j]
     for a, b, c in zip(one, four, back):
-        assert a["status"] == b["status"] == c["status"]
-        assert a["percentile"] == b["percentile"] == c["percentile"]
-        assert a["threshold"] == b["threshold"] == c["threshold"]
-    other = C.composition_check(asm, cands, members, asm.names, ["A", "B"], seed=2, threads=1)
+        for k in ("ratio", "gc_z", "threshold", "percentile"):
+            assert a[k] == b[k] == c[k], k
+    other = C.composition_measures(asm, cands, members, asm.names, ["A", "B"], seed=2, threads=1)
     assert any(a["threshold"] != b["threshold"] for a, b in zip(one, other))
-    assert all(r["status"] == C.BLOCKED for r in one[:6])    # the foreign contigs
-    assert members and all(r["windows"] == 200 for r in one)
+    assert all(r["ratio"] > 2 for r in one[:6])    # the foreign contigs
+    assert all(r["windows"] == 200 for r in one)
 
 
-def test_option_off_writes_no_new_columns(base_run):
-    assert not any(c.startswith("kmer_") for c in base_run.table("contig_decisions.tsv").columns)
-    assert "kmer_check_result" not in json.loads((base_run.out / "params.json").read_text())
+# ---- the warning format ----
+
+def test_warning_items_magnitudes_and_order():
+    assert PW.warning_items(3.42, 5.24, 1.83) == ["coverage=3.4x_above_bin", "gc=+5.2sd", "kmer=1.8x_bin_range"]
+    assert PW.warning_items(1 / 4.1, -4.31, 0.9) == ["coverage=4.1x_below_bin", "gc=-4.3sd"]
+    # the cut-offs: coverage at least 3 either way, |gc z| above 4, k-mer ratio at least 1.5
+    assert PW.warning_items(3.0, 4.0, 1.5) == ["coverage=3.0x_above_bin", "kmer=1.5x_bin_range"]
+    assert PW.warning_items(1 / 3, -4.0, 1.49) == ["coverage=3.0x_below_bin"]
+    assert PW.warning_items(2.99, 3.99, 1.49) == []
+    # not assessable (NaN) gives no warning
+    assert PW.warning_items(np.nan, np.nan, np.nan) == []
+    # other cut-offs
+    assert PW.warning_items(2.0, 2.5, 1.1, cut_coverage=2, cut_gc=2, cut_kmer=1.0) == [
+        "coverage=2.0x_above_bin", "gc=+2.5sd", "kmer=1.1x_bin_range"]
+    assert PW.warning_items(5, 0, np.inf) == ["coverage=5.0x_above_bin", "kmer=infx_bin_range"]
 
 
-def test_option_on_blocks_records_and_exempts(community, base_run, tmp_path, monkeypatch):
-    """A blocked inclusion keeps the contig unbinned (status kmer_mismatch, include_contigs.tsv label
-    dropped_kmer_mismatch); an exempt contig skips the check; every other decision is that of the run without
-    the check."""
-    base = base_run.decisions
-    included = sorted(c for c, r in base.items() if r["status"] == "included")
-    assert len(included) >= 2
-    block, exempt = included[0], included[1]
-    real = C.composition_check
+def test_warnings_cell_parses_back():
+    items = PW.warning_items(0.2, 6.04, 2.0)
+    cell = PW.format_warnings(items)
+    assert cell == "coverage=5.0x_below_bin;gc=+6.0sd;kmer=2.0x_bin_range" and " " not in cell
+    assert PW.parse_warnings(cell) == {"coverage": "5.0x_below_bin", "gc": "+6.0sd", "kmer": "2.0x_bin_range"}
+    assert PW.format_warnings([]) == "" and PW.parse_warnings("") == {}
 
-    def fake(asm, candidates, *a, **k):  # the real check, then the one contig forced to blocked
-        res = real(asm, candidates, *a, **k)
-        return [dict(r, status=C.BLOCKED) if asm.names[c] == block else r for (c, _), r in zip(candidates, res)]
 
-    monkeypatch.setattr(C, "composition_check", fake)
-    ex = tmp_path / "exempt.txt"
-    ex.write_text(f"# plasmids\n{exempt}\n\nnot_a_contig\n")
+def test_bin_mean_coverage_length_weighted():
+    cov = np.array([10.0, 40.0, 0.0, 7.0, 0.0, 99.0])
+    L = np.array([3000, 1000, 5000, 2000, 1000, 500])
+    given = np.array([0, 0, 0, 1, 2, -1])
+    m = PW.bin_mean_coverage(cov, L, given, 4)
+    assert m[0] == pytest.approx((10 * 3000 + 40 * 1000) / 4000)   # the contig with coverage 0 left out
+    assert m[1] == 7.0                                                # a single-contig bin: its contig
+    assert np.isnan(m[2]) and np.isnan(m[3])                          # no usable coverage; no contig
+
+
+# ---- in a run ----
+
+WCOLS = ["coverage_fold", "gc_z", "kmer_distance_ratio", "warnings"]
+
+
+def test_warnings_columns_on_placements_only(base_run):
+    """On by default: the three magnitudes and the warnings for every placement, empty for other contigs."""
+    t = base_run.table("contig_decisions.tsv")
+    assert t.columns[-4:] == WCOLS
+    placed = t.filter(pl.col("status").is_in(["included", "moved"]))
+    other = t.filter(~pl.col("status").is_in(["included", "moved"]))
+    assert len(placed) >= 2 and placed["coverage_fold"].null_count() == 0
+    assert placed["kmer_distance_ratio"].null_count() < len(placed) and placed["gc_z"].null_count() < len(placed)
+    assert sum(other[c].null_count() for c in WCOLS[:3]) == 3 * len(other)
+    assert set(other["warnings"]) <= {""}
+    for r in placed.iter_rows(named=True):
+        want = PW.format_warnings(PW.warning_items(r["coverage_fold"], np.nan if r["gc_z"] is None else r["gc_z"],
+                                                   np.nan if r["kmer_distance_ratio"] is None
+                                                   else r["kmer_distance_ratio"]))
+        # the file holds 4 decimals: the cell is recomputed from them, except right at a cut-off
+        assert r["warnings"] == want or abs(abs(r["gc_z"] or 0) - 4) < 1e-3, r["contig"]
+    res = json.loads((base_run.out / "params.json").read_text())["placement_warnings_result"]
+    assert res["placements"] == len(placed) and set(res["warned"]) == {"coverage", "gc", "kmer"}
+    assert "placement warnings:" in base_run.log and "nothing blocked" in base_run.log
+
+
+def _decision_files_without_warnings(run):
+    """The decision files of a run, with the warning columns taken out of contig_decisions.tsv."""
+    out = {}
+    for f in DECISION_FILES + ["bin_evidence.tsv"]:
+        if f == "contig_decisions.tsv":
+            t = pl.read_csv(run.out / f, separator="\t", infer_schema_length=0)  # all text: no reformatting
+            out[f] = t.drop([c for c in WCOLS if c in t.columns])
+        else:
+            out[f] = (run.out / f).read_bytes()
+    return out
+
+
+def test_off_is_the_table_without_the_columns_and_decisions_never_change(community, base_run, tmp_path):
+    """--no-warnings: no warning columns, no params entry; the decision files equal those of the default run apart
+    from the four columns. With cut-offs that warn every assessable placement, decisions are still identical."""
+    out = copy_cache(base_run, tmp_path / "off")
+    off = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), placement_warnings=False)
+    t = off.table("contig_decisions.tsv")
+    assert not set(WCOLS) & set(t.columns) and t.columns == base_run.table("contig_decisions.tsv").columns[:-4]
+    assert "placement_warnings_result" not in json.loads((off.out / "params.json").read_text())
+    assert "placement warnings" not in off.log
+    out = copy_cache(base_run, tmp_path / "all")
+    allw = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), warn_coverage_fold=1.000001,
+                        warn_gc_z=1e-9, warn_kmer_ratio=1e-9)
+    d = allw.decisions
+    placed = [r for r in d.values() if r["status"] in ("included", "moved")]
+    assert placed and all(r["warnings"] for r in placed)
+    a, b, c = (_decision_files_without_warnings(x) for x in (off, base_run, allw))
+    for f in a:
+        if f == "contig_decisions.tsv":
+            assert a[f].equals(b[f]) and a[f].equals(c[f])
+        else:
+            assert a[f] == b[f] == c[f], f
+
+
+def test_not_assessable_bins_leave_gc_and_kmer_empty(community, base_run, tmp_path, monkeypatch):
+    real = C.composition_measures
+    monkeypatch.setattr(C, "composition_measures", lambda *a, **k: real(*a, **dict(k, min_windows=10 ** 9)))
     out = copy_cache(base_run, tmp_path / "out")
-    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True,
-                       kmer_check_exempt=str(ex))
-    d = run.decisions
-    assert run.table("contig_decisions.tsv").columns == base_run.table("contig_decisions.tsv").columns + [
-        "kmer_check", "kmer_bin", "kmer_percentile", "kmer_windows", "kmer_window_length", "kmer_contig_windows",
-        "kmer_distance_ratio"]
-    assert d[block]["status"] == "kmer_mismatch" and d[block]["new_bin"] == ""
-    assert d[block]["kmer_check"] == "blocked" and d[block]["kmer_bin"] == base[block]["new_bin"]
-    assert d[block]["kmer_windows"] == 200
-    assert d[exempt]["status"] == "included" and d[exempt]["kmer_check"] == "exempt"
-    inc = {r["contig"]: r["confidence"] for r in run.table("include_contigs.tsv").iter_rows(named=True)}
-    assert inc[block] == "dropped_kmer_mismatch"
-    assert block not in set(run.table("new_contig_bin.tsv")["contig"])
-    for c, r in base.items():
-        if c != block:
-            assert (d[c]["status"], d[c]["new_bin"]) == (r["status"], r["new_bin"]), c
-    checked = [r for r in d.values() if r["kmer_check"] not in ("", "exempt")]
-    assert checked and all(r["kmer_window_length"] > 0 or r["kmer_check"] == "not_assessable" for r in checked)
-    res = json.loads((run.out / "params.json").read_text())["kmer_check_result"]
-    assert res["blocked"] == 1 and res["exempt"] == 1 and res["n_exempt_listed"] == 2
+    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"))
+    placed = run.table("contig_decisions.tsv").filter(pl.col("status").is_in(["included", "moved"]))
+    # an all-empty column reads as text
+    assert all(x in (None, "") for c in ("gc_z", "kmer_distance_ratio") for x in placed[c])
+    assert placed["coverage_fold"].null_count() == 0
+    assert all(not w or set(PW.parse_warnings(w)) == {"coverage"} for w in placed["warnings"])
+    res = json.loads((run.out / "params.json").read_text())["placement_warnings_result"]
+    assert res["not_assessable"]["gc"] == res["not_assessable"]["kmer"] == len(placed)
 
 
-def test_exempt_file_needs_the_check(community, tmp_path):
-    from epirefine.io import InputError
-    ex = tmp_path / "exempt.txt"
-    ex.write_text("x\n")
-    with pytest.raises(InputError, match="needs --kmer-check"):
-        run_pipeline(**community.args(tmp_path / "out"), kmer_check_exempt=str(ex))
-
-
-def test_run_with_the_check_same_for_any_worker_count(community, base_run, tmp_path):
-    """The check's generators are per (contig, bin) from the run seed: 1 and 3 workers give the same files."""
+def test_run_with_warnings_same_for_any_worker_count(community, base_run, tmp_path):
+    """One generator per (contig, bin) from the run seed: 1 and 3 workers give the same files."""
     runs = []
     for w in (1, 3):
         out = copy_cache(base_run, tmp_path / f"w{w}")
-        runs.append(run_pipeline(**community.args(out), cache_dir=str(out / "cache"), workers=w, kmer_check=True))
-    for f in ("contig_decisions.tsv", "include_contigs.tsv", "new_contig_bin.tsv", "bin_contamination.tsv"):
+        runs.append(run_pipeline(**community.args(out), cache_dir=str(out / "cache"), workers=w))
+    for f in DECISION_FILES:
         assert (runs[0].out / f).read_bytes() == (runs[1].out / f).read_bytes(), f
-    d = runs[0].table("contig_decisions.tsv")
-    assert (d["kmer_check"] != "").sum() >= 1
 
 
-def test_no_contig_of_the_bin_as_long_as_the_contig():
-    """Bin of eight 30 kb contigs, contig of 40 kb: no 40 kb window fits, so the check is not assessable (windows
-    are never shortened: on real samples 7 of 8 shortened checks blocked placements Hi-C agreed with)."""
-    rng = np.random.default_rng(3)
-    ix, total = _bin(rng.integers(0, 4, 240_000).astype(np.uint8), 30_000)
-    r = C.check_one(C.tetra_index(rng.integers(0, 4, 40_000).astype(np.uint8)), 40_000, ix, total,
-                    np.random.default_rng(0))
-    assert r["status"] == C.NOT_ASSESSABLE and r["window_length"] == 0
-
-
-def _forced(block_names):
-    """composition_check with the named contigs forced to blocked (the real check for every other one)."""
-    real = C.composition_check
-
-    def fake(asm, candidates, *a, **k):
-        res = real(asm, candidates, *a, **k)
-        return [dict(r, status=C.BLOCKED) if asm.names[c] in block_names else r for (c, _), r in zip(candidates, res)]
-    return fake
-
-
-def test_blocked_move_keeps_the_flag(community, base_run, tmp_path, monkeypatch):
-    """A blocked move: the contig stays flagged (status contaminant, listed in bin_contamination.tsv, out of its
-    bin) and is not placed; with --kmer-check-scope inclusions the same move is not checked and goes ahead."""
-    base = base_run.decisions
-    moved = sorted(c for c, r in base.items() if r["status"] == "moved")
-    if not moved:
-        pytest.skip("the synthetic community has no move")
-    m = moved[0]
-    monkeypatch.setattr(C, "composition_check", _forced({m}))
-    out = copy_cache(base_run, tmp_path / "out")
-    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True)
-    d = run.decisions
-    assert d[m]["status"] == "contaminant" and d[m]["new_bin"] == "" and d[m]["kmer_check"] == "blocked"
-    assert m in set(run.table("bin_contamination.tsv")["contig"])
-    assert m not in set(run.table("new_contig_bin.tsv")["contig"])
-    out2 = copy_cache(base_run, tmp_path / "out2")
-    run2 = run_pipeline(**community.args(out2), cache_dir=str(out2 / "cache"), kmer_check=True,
-                        kmer_check_scope="inclusions")
-    d2 = run2.decisions
-    assert d2[m]["status"] == "moved" and d2[m]["kmer_check"] == ""
-    assert all(r["kmer_check"] == "" for c, r in d2.items() if base[c]["status"] == "moved")
-
-
-def test_too_small_bins_inside_a_run_block_nothing(community, base_run, tmp_path, monkeypatch):
-    """Bins that cannot hold the required disjoint windows: every check is not_assessable and every decision is
-    that of the run without the check."""
-    monkeypatch.setattr(C, "MIN_WINDOWS", 10 ** 9)
-    real = C.composition_check
-    monkeypatch.setattr(C, "composition_check", lambda *a, **k: real(*a, **dict(k, min_windows=10 ** 9)))
-    out = copy_cache(base_run, tmp_path / "out")
-    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True)
-    d, base = run.decisions, base_run.decisions
-    checked = [r for r in d.values() if r["kmer_check"] != ""]
-    assert checked and all(r["kmer_check"] == "not_assessable" for r in checked)
-    for c, r in base.items():
-        assert (d[c]["status"], d[c]["new_bin"]) == (r["status"], r["new_bin"]), c
-
-
-def test_exemption_names_matched_are_logged(community, base_run, tmp_path):
-    ex = tmp_path / "exempt.txt"
-    ex.write_text("no_such_contig\n")
-    out = copy_cache(base_run, tmp_path / "out")
-    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), kmer_check=True, kmer_check_exempt=str(ex))
-    res = json.loads((run.out / "params.json").read_text())["kmer_check_result"]
-    assert res["n_exempt_listed"] == 1 and res["n_exempt_matched"] == 0
+def test_bad_cut_offs_are_input_errors(community, tmp_path):
+    from epirefine.io import InputError
+    with pytest.raises(InputError, match="--warn-coverage-fold"):
+        run_pipeline(**community.args(tmp_path / "a"), warn_coverage_fold=1.0)
+    with pytest.raises(InputError, match="--warn-max-window"):
+        run_pipeline(**community.args(tmp_path / "b"), warn_max_window=500)
