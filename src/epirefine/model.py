@@ -1172,12 +1172,18 @@ class FittedModel:
         split of state_terms). Scoring a unit against it gives the unknown's score of --unknown-prior unbinned,
         sum over groups of log((1 - c) exp(off) + c exp(on)), so the expected evidence can be measured against
         the unknown hypothesis the posteriors use."""
+        l_off, l_on, _ = self.state_split()
+        c = np.asarray(c, np.float64)[:, None]
+        return np.logaddexp(np.log1p(-c) + l_off, np.log(c) + l_on)
+
+    def state_split(self):
+        """(l_off [M, G], l_on [M, G], q [M]): the population prior's parts below and at or above 0.5, each
+        renormalised, and the prior's mass at or above 0.5 (the split of state_terms)."""
         up = self.grid.x[None, :] >= 0.5
         q = np.clip(np.exp(logsumexp(np.where(up, self.log_pi, -np.inf), axis=-1)), 1e-9, 1 - 1e-9)
         l_on = np.where(up, self.log_pi, -np.inf) - np.log(q)[:, None]
         l_off = np.where(~up, self.log_pi, -np.inf) - np.log1p(-q)[:, None]
-        c = np.asarray(c, np.float64)[:, None]
-        return np.logaddexp(np.log1p(-c) + l_off, np.log(c) + l_on)
+        return l_off, l_on, q
 
     def host_terms(self, sc: Scores, rows: np.ndarray, hosts: np.ndarray | None = None,
                    log_prof: np.ndarray | None = None, batch: int = 1000) -> np.ndarray:

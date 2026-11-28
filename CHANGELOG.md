@@ -74,7 +74,9 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   (`expected_evidence`) was measured against the bins' community draw while, since `--unknown-prior unbinned`, the
   posteriors use the unbinned-genome model; it is now measured against that model. For unbinned contigs E at the best
   bin describes that bin, not the contig: the reverse direction (the unknown over the best bin, had the sites come
-  from the unknown genome) is added as `expected_evidence_reverse`, and an unbinned contig is
+  from the unknown genome; the expectation is taken over the unknown's two states per group, unmethylated and
+  methylated, weighted by its methylated share, not at its mean level, which lies between the states) is added as
+  `expected_evidence_reverse`, and an unbinned contig is
   `no_methylation_evidence` only when both are below `--min-evidence`. Only `kept` / `unbinned` statuses can change;
   no flag, move, inclusion or estimate depends on it. Measured effect: dev log
   `design/calibration_corrections_2026-11-27.md`.

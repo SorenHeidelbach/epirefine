@@ -826,6 +826,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # prior reads the unbinned contigs' rows)
     all_lp_rows = unknown_prior == "unbinned"
     unknown_prof = None   # the unknown hypothesis of the expected evidence: None = the community draw (log_pi)
+    unknown_states = None  # the same as (l_off, l_on, c) for the reverse direction; None = the community draw's
     sc = model.score(L_t, lp_rows=None if all_lp_rows else [i for i, c in enumerate(targets) if c in host_set])
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
@@ -840,6 +841,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         # the same unknown as a profile, for the expected evidence (E is measured against the unknown the
         # posteriors use, not the community draw of the bins: contig-model review, 2026-11-27)
         unknown_prof = model.unbinned_profile(c_unb)
+        unknown_states = (*model.state_split()[:2], c_unb)
         _write(pl.DataFrame({"group": np.arange(n_groups), "motifs": group_label, "methylated_among_bins": q_bins,
                              "methylated_among_unbinned": c_unb,
                              "unbinned_contigs_with_sites": (np.abs(on[ub] - off[ub]) > 1e-9).sum(0)}),
@@ -920,7 +922,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
                                               grid, 1.0 if per_contig else float(np.median(np.atleast_1d(T_used))),
                                               min_cov, group_weights=group_w if group_weights else None,
                                               drop_groups=drop, log=_log, unknown_prof=unknown_prof,
-                                              reverse=given < 0)
+                                              reverse=given < 0, unknown_states=unknown_states)
         if per_contig:
             ev = ev / np.asarray(T_used, float)
             ev_rev = ev_rev / np.asarray(T_used, float)

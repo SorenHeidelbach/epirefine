@@ -53,8 +53,14 @@ def test_margin_against_another_unknown_and_the_reverse_direction():
     np.testing.assert_allclose(A.margin_vs_unknown(model, H1, H0, t, 2.0, unknown_prof=model.log_pi), base)
     other = model.unbinned_profile(np.full(7, 0.02))
     assert not np.allclose(A.margin_vs_unknown(model, H1, H0, t, 2.0, unknown_prof=other), base)
-    rev = A.margin_unknown_vs_bin(model, H1, H0, t, 2.0, other)
+    l_off, l_on, _ = model.state_split()
+    c = np.full(7, 0.02)
+    rev = A.margin_unknown_vs_bin(model, H1, H0, t, 2.0, (l_off, l_on, c))
     assert rev.shape == (U,) and np.isfinite(rev).all()
+    # the expectation over the unknown's states is the weighted sum of one pass per state (c = 0 / 1: one state)
+    r0 = A.margin_unknown_vs_bin(model, H1, H0, t, 2.0, (l_off, l_on, np.full(7, 1e-12)))
+    r1 = A.margin_unknown_vs_bin(model, H1, H0, t, 2.0, (l_off, l_on, np.full(7, 1 - 1e-12)))
+    assert np.isfinite(r0).all() and np.isfinite(r1).all()
 
 
 def test_unbinned_contig_needs_both_directions_low(tmp_path):

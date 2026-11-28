@@ -224,23 +224,33 @@ def margin_vs_unknown(model: FittedModel, H1, H0, truth: np.ndarray, temperature
     return vs_unk
 
 
-def margin_unknown_vs_bin(model: FittedModel, H1, H0, bins: np.ndarray, temperature: float, unknown_prof,
-                          batch: int = 2000, prof_exp=None, buf=None):
-    """The reverse of margin_vs_unknown: the expected log BF of the unknown hypothesis (profile unknown_prof) over
-    bin bins[u], had the unit's sites come from the unknown genome (Asimov at the unknown profile's mean level per
-    group). With margin_vs_unknown at the same bin it measures both directions of the one comparison an unbinned
-    contig's call rests on: a contig whose sites could not tell the bin from the unknown either way has no
-    methylation evidence."""
+def margin_unknown_vs_bin(model: FittedModel, H1, H0, bins: np.ndarray, temperature: float, states,
+                          batch: int = 256, buf=None):
+    """The reverse of margin_vs_unknown: the expected log BF of the unknown hypothesis over bin bins[u], had the unit's
+    sites come from a genome without a bin. states = (l_off [M, G], l_on [M, G], c [M]): the unknown is a per-group
+    mixture, unmethylated (profile l_off) with weight 1 - c_m and methylated (l_on) with weight c_m. Its mean level
+    lies between the two states, where both hypotheses explain the sites about equally badly, so the expectation is
+    taken over the states: per group, the Asimov table at each state's mean level, the group's log BF (unknown over
+    the bin) under each, weighted by 1 - c_m and c_m. With margin_vs_unknown at the same bin it measures both
+    directions of the comparison an unbinned contig's call rests on."""
+    l_off, l_on, c = states
+    c = np.asarray(c, np.float64)
+    unk = np.logaddexp(np.log1p(-c)[:, None] + l_off, np.log(c)[:, None] + l_on)      # [M, G]
+    x = model.grid.x
+    phis = [(np.exp(l_off) * x).sum(-1), (np.exp(l_on) * x).sum(-1)]                   # [M] each
     U = len(bins)
     out = np.zeros(U)
-    phi_u = (np.exp(unknown_prof) * model.grid.x).sum(-1)   # [M]
-    prof_exp = profile_exps(model.log_prof) if prof_exp is None else prof_exp
     for s in range(0, U, batch):
         sl = slice(s, s + batch)
         n = len(bins[sl])
-        Lp = model.marginal(asimov(H1[sl], H0[sl], np.broadcast_to(phi_u, (n, len(phi_u))), out=buf))
-        Su = score_units(Lp, unknown_prof[None])[:, 0]
-        out[sl] = (Su - own_scores(Lp, model.log_prof, bins[sl], prof_exp=prof_exp)) / temperature
+        prof = model.log_prof[bins[sl]]                                                # [n, M, G]
+        tot = np.zeros(n)
+        for w, phi in ((1 - c, phis[0]), (c, phis[1])):
+            Lp = model.marginal(asimov(H1[sl], H0[sl], np.broadcast_to(phi, (n, len(phi)))))
+            Lp = np.asarray(Lp, np.float64)
+            du = logsumexp(Lp + unk[None], axis=-1) - logsumexp(Lp + prof, axis=-1)    # [n, M]
+            tot += (w[None, :] * du).sum(1)
+        out[sl] = tot / temperature
     return out
 
 
@@ -250,7 +260,7 @@ EVIDENCE_BATCH = 2000  # contigs per batch of the evidence tables and margins
 def contig_evidence(parts: list[str], unit_of: dict[int, int], truth: np.ndarray, model: FittedModel,
                     det: dict[int, DetectionParams], grid: Grid, temperature: float, min_cov: int = 1,
                     workers: int = 1, group_weights: np.ndarray | None = None, drop_groups=(),
-                    nearest: bool = False, log=None, unknown_prof=None, reverse=None):
+                    nearest: bool = False, log=None, unknown_prof=None, reverse=None, unknown_states=None):
     """Expected methylation evidence and coverage per target contig.
 
     Evidence: the expected log BF (tempered) that the contig's sites would give for bin truth[u] over a
@@ -268,7 +278,8 @@ def contig_evidence(parts: list[str], unit_of: dict[int, int], truth: np.ndarray
     unknown_prof [M, G]: the unknown hypothesis E is measured against (default the community draw model.log_pi;
     the pipeline passes the one its posteriors use). reverse [U] bool: for these units also the reverse
     direction, the expected log BF of the unknown over bin truth[u] had the sites come from the unknown genome
-    (margin_unknown_vs_bin); it is returned as a fourth array (NaN elsewhere).
+    (margin_unknown_vs_bin, with the unknown's states unknown_states = (l_off, l_on, c); default the community
+    draw's, model.state_split()); it is returned as a fourth array (NaN elsewhere).
     """
     from concurrent.futures import ThreadPoolExecutor
 
@@ -331,8 +342,7 @@ def contig_evidence(parts: list[str], unit_of: dict[int, int], truth: np.ndarray
             if reverse is not None and reverse[ub].any():
                 r = np.flatnonzero(reverse[ub])
                 rev[ub[r]] = margin_unknown_vs_bin(model, H1[r], H0[r], truth[ub[r]], temperature,
-                                                   model.log_pi if unknown_prof is None else unknown_prof,
-                                                   batch=EVIDENCE_BATCH, prof_exp=prof_exp, buf=bufs[2])
+                                                   unknown_states if unknown_states is not None else model.state_split())
             del H1, H0
 
     done = [0]
