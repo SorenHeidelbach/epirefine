@@ -470,6 +470,10 @@ def rerun_arguments(params: dict, out, workers=None, cache_dir=None, log=log, te
         kw.update(relatives="switch", unknown_share=params.get("unknown_share", "deployed"))
         log("rerun: the recorded run predates option E (no 'relatives' in params.json): the unknown-model switch "
             "of 0.11.1 is used (--relatives switch)")
+    if "strand_sites" not in params:
+        # a run from before 0.11.1 had no strand rule: its sites were those of --strand-sites sum (the default up to
+        # 0.12.0), which is no longer the default
+        kw["strand_sites"] = "sum"
     if params.get("version") != package_version():
         log(f"WARNING: the recorded run used epirefine {params.get('version')}, this is {package_version()}")
     rec, now = (params.get("commit") or {}).get("commit"), tool_commit().get("commit")

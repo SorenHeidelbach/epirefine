@@ -95,17 +95,22 @@ def _ran(run) -> dict:
     return json.loads((run.out / "params.json").read_text())["kernels"]["ran"]
 
 
-def test_params_record_which_code_ran(base_run):
+def test_params_record_which_code_ran(base_run, sum_run):
     """kernels.ran: the calls of each kernel by path, the worker processes' included (the pileup pass and the unit
-    tables run in workers)."""
-    ran = _ran(base_run)
-    assert {"pileup_reader", "cell_sums", "bin_loglik", "npmle"} <= set(ran)
-    used = json.loads((base_run.out / "params.json").read_text())["kernels"]["used"]
-    if used:
-        assert ran["pileup_reader"]["compiled"] >= 1 and ran["cell_sums"]["compiled"] >= 1
-    else:
-        assert all(v["compiled"] == 0 for v in ran.values())
-    assert "kernels ran: " in base_run.log
+    tables run in workers). The compiled pileup reader implements --strand-sites sum only: at the default (groups)
+    the pass is the Python one, with sum it is compiled."""
+    for run in (base_run, sum_run):
+        ran = _ran(run)
+        assert {"pileup_reader", "cell_sums", "bin_loglik", "npmle"} <= set(ran)
+        used = json.loads((run.out / "params.json").read_text())["kernels"]["used"]
+        if used:
+            assert ran["cell_sums"]["compiled"] >= 1
+            assert (ran["pileup_reader"]["compiled"] >= 1) == (run is sum_run)
+            assert (ran["pileup_reader"]["numpy"] >= 1) == (run is base_run)
+        else:
+            assert all(v["compiled"] == 0 for v in ran.values())
+        assert "kernels ran: " in run.log
+    assert "--strand-sites groups (Python pass)" in base_run.log
 
 
 def test_numpy_run_records_numpy(base_run, tmp_path, monkeypatch):
@@ -167,7 +172,7 @@ def test_failed_run_records_its_counts_and_clears_the_decision(community, tmp_pa
     monkeypatch.setattr(P, "unit_tables", boom)
     out = tmp_path / "out"
     with pytest.raises(RuntimeError, match="unit tables failed"):
-        run_pipeline(**community.args(out))
+        run_pipeline(**community.args(out), strand_sites="sum")  # sum: the pileup rule the compiled reader implements
     assert R._RUN is None and R.ENV_RUN not in os.environ
     p = json.loads((out / "params.json").read_text())
     assert p["finished"] is False and p["error"] == "RuntimeError: unit tables failed"

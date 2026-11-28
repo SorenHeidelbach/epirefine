@@ -28,7 +28,11 @@ basecaller calls unmethylated sites modified) follows GC content.
 
 EpiRefine reads the modkit pileup once and keeps only the motif sites: each occurrence of a motif from Nanomotif's
 list, with the number of reads at it (*n*) and the number called modified (*k*). The two strands of a palindrome
-form one site. No site is turned into a yes/no call; the counts themselves are used.
+form one site, and so do the two strands of a motif listed with its reverse complement, unless the base on one
+strand is also a site of another motif group and the base on the other strand is not (in ATCGATC the + strand A of
+ATCGAT is also the A of GATC): then each strand is its own site, so that a genome that methylates only one of the two
+motifs does not show a half-methylated site (`--strand-sites groups`, the default since 0.13; `--strand-sites sum`
+sums the two strands always, as up to 0.12.0). No site is turned into a yes/no call; the counts themselves are used.
 
 Motifs that cover almost the same sites (at least 90% shared, `--min-jaccard`: for example a motif and its reverse
 complement, or two spellings of one motif) are merged into **motif groups**. A motif and a more specific variant of

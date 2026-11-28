@@ -99,7 +99,13 @@ def status(cache, key: dict, paths: dict) -> tuple[bool, str]:
                          f"--cache-dir (rebuilding here would overwrite it).")
     diff = _key_diff(cached.get("inputs", {}), key)
     if diff:
-        return False, "inputs differ (" + ", ".join(diff) + ")"
+        why = "inputs differ (" + ", ".join(diff) + ")"
+        if "strand_sites" in diff and "strand_sites" not in cached.get("inputs", {}):
+            # the key names the strand rule only when it is not sum, so a cache of 0.12.0 and earlier (sum, the default
+            # then) differs from a run at today's default (groups) in this key alone when nothing else changed
+            why += ("; the cache holds --strand-sites sum sites (the default up to 0.12.0): give --strand-sites sum "
+                    "to reuse it")
+        return False, why
     missing = [f for f in cached.get("parts", []) if not (cache / "sites" / Path(f).name).exists()]
     if missing:
         return False, f"{len(missing)} of {len(cached['parts'])} part files missing"

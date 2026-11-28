@@ -6,6 +6,12 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 ## Unreleased
 
 ### Added
+- **`--strand-sites groups`** (now the default; see "Changed"). The two strands of an occurrence are summed only when
+  their bases are sites of the same motif groups; otherwise each strand is its own site. It removes the half-sites
+  that `sum` makes when one strand's base is also another motif's site (they read about 0.5 in a genome that
+  methylates only one of the motifs). Ordinary palindromes and complement pairs stay summed. Measured on 40
+  development isolates: methylated 6mA two-strand sites with one own strand 14,763 -> 0, mid-range share of N-motifs
+  (GANTC out) 26.8 -> 1.4 points above the other motifs; simple-scorer errors 91 -> 93 of 2,385 pieces.
 - **Checks of the caller fit** (site model review, 2026-11-27). The fit of the caller model now warns in the log,
   one line per kind naming the motif groups: an optimiser that did not report convergence (its result is used as
   before: the best of its starting points), a methylated component with a mean below 0.6, a concentration at its
@@ -37,6 +43,31 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
   the two it disagreed with carry the GC and k-mer warnings.
 
 ### Changed
+- **Behaviour change that changes results: `--strand-sites groups` is the default (no half-sites)** (user ruling of
+  2026-11-27, "1. Yes" to "Make 'no half-sites' the default?"). Up to 0.12.0 the two strands of every occurrence of a
+  palindrome or complement pair were summed (`sum`); now they are summed only when both strands' bases are sites of
+  the same motif groups (`groups`, above). `--strand-sites sum` gives the old sites and decisions exactly (a test
+  checks it against the snapshot recorded before the change). Measured (development; snapshot of 9c55c5e with the
+  kernels of the 0.12.0 wheel, `--seed 1`, pass criteria written first): on the 30 realistic development communities
+  flag precision and recall are unchanged (413/420, 413/418), put-back recall 653 -> 675 of 785 (83.2% -> 86.0%),
+  placement precision 913/926 -> 939/954 (98.6% -> 98.4%: wrong placements 13 -> 15, whole binless genomes in both
+  arms). One pre-written criterion, "placement precision not lower", was missed by two contigs; the user made the
+  mode the default with that known. ZymoFecal: 11.4% of the `sum` sites were summed across two motif groups and are
+  now split; flags 88 -> 94, inclusions 314 -> 347, agreement with Hi-C at 10x and above unchanged for flags (7 right,
+  1 wrong, 1 missed) and inclusions agreeing 23 of 25 -> 24 of 26.
+  - **Site caches.** The cache key names the strand rule whenever it is not `sum`, so a cache written by 0.12.0 or
+    earlier is never reused for `groups`: a run at the default rebuilds it in place (overwriting its sites), and the
+    log and `epirefine cache check` say "inputs differ (strand_sites); the cache holds --strand-sites sum sites (the
+    default up to 0.12.0): give --strand-sites sum to reuse it". A rerun of a `params.json` that records no strand
+    rule (before 0.11.1) uses `sum`.
+  - **Known limitation: slower cold builds.** The compiled pileup reader implements `sum` only, so at the default the
+    pileup is read by the Python pass (the log line of the pass says which). ZymoFecal, one run each on a shared
+    machine (not speed evidence): cold run 40.2 min (pileup pass 19 min) against 19.1 min from a cache;
+    main-process peak 21.2 -> 21.3 GB, cgroup peak 33.3 -> 36.0 GB. Runs from an existing cache are not affected.
+  - Tests: the golden snapshot is regenerated: no decision changes on the synthetic test community (status, new bin
+    and best alternative identical for all 56 contigs; 48 rows change probabilities by up to 0.05, tau of one motif
+    group inf -> 30), because `groups` splits 1,038 of its 38,595 occurrences (2.7%). The old snapshot is kept as
+    `tests/data/golden_sum_*` and the 0.12.0 pins (option E, the relatives switch) run with `--strand-sites sum`.
 - **Breaking (behaviour): calls only for contigs of at least 10x and 5 kb by default** (user decision of
   2026-11-26: the tool evaluates the contigs the benchmarks report on). `--min-contig-coverage` is now 10 (was 5) and
   `--min-contig-length` 5000 (was 1000); contigs below get no call (`low_coverage`, `too_short`) and stay where the

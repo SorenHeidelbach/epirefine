@@ -121,13 +121,14 @@ Coverage is the contig's own coverage in the sample that is run (no thinning, no
 `coverage`, `--min-contig-coverage` and `--estimate-min-coverage` count valid calls per motif site, not read depth. For each motif site the
 pileup's valid calls (`N_valid`, column 10 of modkit's bedMethyl) are summed over the rows that belong to the site;
 the contig's `coverage` is the median of these sums over all its motif sites (every motif group, including groups
-the noise filter drops). With the default `--strand-sites sum`, a site of a palindromic motif (such as GATC), or of
-a motif listed with its reverse complement, holds both strands, so its count is the valid calls of both strands
+the noise filter drops). A site of a palindromic motif (such as GATC), or of a motif listed with its reverse
+complement, holds both strands (with the default `--strand-sites groups` except where the two strands' bases are sites
+of different motif groups; with `--strand-sites sum` always), so its count is the valid calls of both strands
 summed; a site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
 calls per site: at a given read depth a palindromic site counts about twice what a one-strand site counts, and the
 median mixes the two kinds in the proportions the contig's motifs have. Valid calls exclude reads that modkit
-filtered or could not call at the site, so they are below the read depth. With `--strand-sites auto` the sites
-stored as single strands count double here, so the coverage does not depend on how the strands were split.
+filtered or could not call at the site, so they are below the read depth. With `--strand-sites groups` (the default) or `auto`
+the sites stored as single strands of a two-strand occurrence count double here, so the coverage does not depend on how the strands were split.
 
 ## Flag and inclusion files
 

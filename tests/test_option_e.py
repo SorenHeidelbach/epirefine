@@ -53,15 +53,16 @@ def test_default_run_records_option_e_and_the_relatives_statistic(base_run):
     assert "relatives statistic: " in base_run.log and "report only" in base_run.log
 
 
-def test_relatives_switch_reproduces_the_old_path(community, base_run, tmp_path):
+def test_relatives_switch_reproduces_the_old_path(community, sum_run, tmp_path):
     """--relatives switch runs the code path of 0.11.1: its decisions and fitted parameters equal the golden
-    snapshot, which was recorded before option E; and it equals --relatives switch --unknown-share deployed."""
-    out = copy_cache(base_run, tmp_path / "out")
-    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), relatives="switch")
+    snapshot of the sites of 0.12.0 (--strand-sites sum), which was recorded before option E; and it equals
+    --relatives switch --unknown-share deployed."""
+    out = copy_cache(sum_run, tmp_path / "out")
+    run = run_pipeline(**community.args(out), cache_dir=str(out / "cache"), relatives="switch", strand_sites="sum")
     par = _params(run)
     assert par["relatives"] == "switch" and par["unknown_share"] == "deployed"
     assert "deprecated" in run.log and "p_unknown_t1" not in par
-    want = [line.split("\t") for line in golden.GOLDEN.read_text().splitlines()]
+    want = [line.split("\t") for line in golden.GOLDEN_SUM.read_text().splitlines()]
     got = [line.split("\t") for line in golden._snapshot(run)]
     header = want[0]
     assert got[0] == header and len(got) == len(want)
@@ -69,11 +70,11 @@ def test_relatives_switch_reproduces_the_old_path(community, base_run, tmp_path)
         assert g[0] == w[0]
         for name, a, b in zip(header[1:], w[1:], g[1:]):
             assert (a == b) if name in golden.LABELS else golden._same_number(a, b), (g[0], name, a, b)
-    gp = json.loads(golden.GOLDEN_PARAMS.read_text())
+    gp = json.loads(golden.GOLDEN_SUM_PARAMS.read_text())
     assert all(golden._close(gp[k], golden._params(run)[k]) for k in golden.PARAMS)
-    out2 = copy_cache(base_run, tmp_path / "out2")
+    out2 = copy_cache(sum_run, tmp_path / "out2")
     explicit = run_pipeline(**community.args(out2), cache_dir=str(out2 / "cache"), relatives="switch",
-                            unknown_share="deployed")
+                            unknown_share="deployed", strand_sites="sum")
     assert_same_outputs(run.out, explicit.out)
 
 

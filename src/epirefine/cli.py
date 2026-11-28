@@ -116,10 +116,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a motif and its reverse complement in the motif list: one two-strand site per occurrence, paired "
                         "by sequence (sequence), paired only when each has a single modified position (position), or "
                         "kept as two motifs with single-strand sites (separate)")
-    g.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum",
+    g.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="groups",
                    help="reads of the two strands at one occurrence of a palindrome or complement pair: summed into one "
-                        "site (sum), kept as one site per strand (split), or summed unless the strands can differ: "
-                        "complement pairs, and occurrences where one strand is also a site of another motif group (auto)")
+                        "site unless the two strands' bases are sites of different motif groups, then one site per "
+                        "strand (groups, the default: no half-sites); always summed (sum, the default up to 0.12.0; "
+                        "reuses site caches built by those versions); kept as one site per strand (split); summed "
+                        "unless the strands can differ: complement pairs, and occurrences where one strand is also a "
+                        "site of another motif group (auto)")
     g.add_argument("--group-sample-mb", type=float, default=50,
                    help="Mb of sequence sampled to measure motif overlap for grouping")
 
@@ -263,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     ck.add_argument("--shared-sites", choices=["sample", "motif"], default="sample", help="--shared-sites of the run")
     ck.add_argument("--complement-pairs", choices=["sequence", "position", "separate"], default="sequence",
                     help="--complement-pairs of the run")
-    ck.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum", help="--strand-sites of the run")
+    ck.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="groups", help="--strand-sites of the run")
     return ap
 
 

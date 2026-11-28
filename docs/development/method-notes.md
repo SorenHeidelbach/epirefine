@@ -133,10 +133,15 @@ A motif is matched on both strands of every contig. An occurrence on the forward
 position $p$ gives a record at $(s + p, +)$; an occurrence of the reverse complement at $s$, of length $\ell$, gives a
 record at $(s + \ell - 1 - p, -)$. A record is joined to pileup rows of its own modification code only.
 
-The unit of evidence is a **site**. With the default `--strand-sites sum`, the two records of one occurrence of a
+The unit of evidence is a **site**. With `--strand-sites sum` (the default up to 0.12.0), the two records of one occurrence of a
 palindrome (GATC), or of a motif listed with its reverse complement of the same modification type
 (`--complement-pairs sequence`, for example a Type I bipartite pair), form one two-strand site; other motifs give
-single-strand sites. For site $i$ with matched rows $r$,
+single-strand sites. With `--strand-sites groups` (the default since 0.13) an occurrence is summed only when the bases of its two strands
+are sites of the same motif groups (before the most-specific rule gives each base one group); otherwise each strand
+is its own site. This keeps ordinary palindromes and complement pairs summed and splits the occurrences where one
+strand is also another motif's site (a bipartite motif whose adenine on one strand is a GATC adenine): summed, such
+a site reads about 0.5 in a genome that methylates only the other motif (a half-site). For site $i$ with matched
+rows $r$,
 
 $$
 n_i = \sum_r N_{\text{valid},r}, \qquad k_i = \sum_r N_{\text{mod},r} .
@@ -164,8 +169,8 @@ A contig's coverage $\text{cov}_u$ is the median of $n_i$ over all its sites (al
 0 without sites). Because $n_i$ sums both strands at two-strand sites, $\text{cov}_u$ counts valid calls per site,
 not read depth: at a read depth $D$ a palindromic site has $n \approx D$ and a single-strand site $n \approx D/2$ (fewer
 where modkit filtered calls), and the median mixes the two. "10x", the default `--min-contig-coverage`, means
-$\text{cov}_u \ge 10$ in this sense. With `--strand-sites auto`, sites stored as single strands are counted double
-here. Two gates use $\text{cov}_u$ and length (since 0.13; one gate of 5x and 1 kb did both up to 0.12). The **call
+$\text{cov}_u \ge 10$ in this sense. With `--strand-sites auto` or `groups`, sites stored as single strands are counted
+double here. Two gates use $\text{cov}_u$ and length (since 0.13; one gate of 5x and 1 kb did both up to 0.12). The **call
 gate** (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp): contigs below it get no call (§8.2). The
 **estimate gate** (`--estimate-min-coverage` 5, `--estimate-min-length` 1,000 bp; by default never above the call
 gate): contigs below it are left out of everything estimated from contigs (calibration pieces §7.1, $\hat p$ and

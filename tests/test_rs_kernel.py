@@ -33,6 +33,7 @@ def test_used_only_for_the_site_definition_it_implements(monkeypatch):
     assert sites._rs() is not None and sites._rs(LEGACY) is not None and sites._rs({"motifs": [("GATC", 1, "a")]}) is not None
     assert sites._rs({**LEGACY, "strand_sites": "auto"}) is None
     assert sites._rs({**LEGACY, "strand_sites": "split"}) is None
+    assert sites._rs({**LEGACY, "strand_sites": "groups"}) is None
     # a pairing rule counts as implemented when it pairs the motif list as "sequence" does
     plain = [("GATC", 1, "a"), ("GGATG", 2, "a"), ("CATCC", 1, "a")]
     two_positions = plain + [("GAANNNNNNTGC", 1, "a"), ("GAANNNNNNTGC", 2, "a"), ("GCANNNNNNTTC", 1, "a")]
