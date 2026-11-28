@@ -6,6 +6,18 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 ## Unreleased
 
 ### Added
+- **Calibration where calls are made, per run** (contig-model review 2026-11-27, item 4). New
+  `calibration/calibration_check.tsv` and one log line per test: the calibration pieces whose top probability lies in
+  [0.9, 0.999), at the temperature, unknown share and unknown-genome model of the decisions, by test (A: bin present;
+  B: bin removed, the pieces of the temperature fit; B_all: bin removed, every piece, look-alike bins included) and
+  piece length: observed and expected errors, their ratio with a 95% interval over resamples of whole bins, and the
+  three bins with most errors. The pieces now carry their state terms so that their unknown can be the deployed one.
+  Report only.
+- **Context of flags and inclusions** (contig-model review 2026-11-27, item 8). With the placement warnings,
+  `contig_decisions.tsv` gains `context_bin`, `coverage_ratio`, `gc_difference`, `host_motifs_methylated`,
+  `host_motifs_unmethylated` and `host_motifs_no_sites`, for flagged and moved contigs against their own bin and
+  for inclusions against the bin they go into, the contig left out of the bin's numbers. Reported only;
+  `--no-warnings` leaves them out.
 - **`--strand-sites groups`** (now the default; see "Changed"). The two strands of an occurrence are summed only when
   their bases are sites of the same motif groups; otherwise each strand is its own site. It removes the half-sites
   that `sum` makes when one strand's base is also another motif's site (they read about 0.5 in a genome that

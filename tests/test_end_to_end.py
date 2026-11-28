@@ -87,7 +87,10 @@ def test_decision_table_has_the_documented_columns(community, base_run):
         "credible_set_95", "expected_evidence", "expected_evidence_reverse", "coverage", "p_regional_foreign", "p_regional_mixed",
         "foreign_segments", "segment_bins",
         # placement warnings (on by default; absent with --no-warnings)
-        "coverage_fold", "gc_z", "kmer_distance_ratio", "warnings"]
+        "coverage_fold", "gc_z", "kmer_distance_ratio", "warnings",
+        # context of flags and inclusions (with the warnings)
+        "context_bin", "coverage_ratio", "gc_difference", "host_motifs_methylated", "host_motifs_unmethylated",
+        "host_motifs_no_sites"]
     section = DOCS.read_text().split("## `contig_decisions.tsv`")[1].split("### Statuses")[0]
     assert set(df.columns) == set(re.findall(r"`([a-z_0-9]+)`", section)) - {"mixed", "unknown"}
     assert df["contig"].to_list() == sorted(community.seqs)  # one row per contig of the assembly

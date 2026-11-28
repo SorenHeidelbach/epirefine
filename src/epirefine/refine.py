@@ -412,4 +412,20 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
                              pl.Float64)
         table = table.with_columns(col("coverage_fold"), col("gc_z"), col("kmer_distance_ratio"),
                                    pl.Series("warnings", list(warnings["warnings"]), pl.Utf8))
+        ctx = warnings.get("context")
+        if ctx is not None:
+            # context of flags and inclusions (item 8 of 2026-11-27): against the contig's own bin (flag, move) or
+            # the bin it is included into; empty elsewhere
+            rows = ctx["context_rows"]
+
+            def num(name):
+                v = np.asarray(ctx[name], float)
+                return pl.Series(name, [float(x) if r and not np.isnan(x) else None for x, r in zip(v, rows)], pl.Float64)
+
+            def cnt(name):
+                return pl.Series(name, [int(x) if r else None for x, r in zip(ctx[name], rows)], pl.Int64)
+            table = table.with_columns(
+                pl.Series("context_bin", [b if r else None for b, r in zip(ctx["context_bin"], rows)], pl.Utf8),
+                num("coverage_ratio"), num("gc_difference"), cnt("host_motifs_methylated"),
+                cnt("host_motifs_unmethylated"), cnt("host_motifs_no_sites"))
     table.write_csv(out / "contig_decisions.tsv", separator="\t", float_precision=4)

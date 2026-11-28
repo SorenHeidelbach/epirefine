@@ -25,6 +25,7 @@ from __future__ import annotations
 import numpy as np
 import polars as pl
 
+import dataclasses
 from dataclasses import dataclass, field
 
 from scipy.special import expit, logsumexp
@@ -33,6 +34,7 @@ from .assignability import margin_vs_competitors
 from .model import LOO_BATCH, LOO_THREADS_MIN, FittedModel, _n_threads, log_bins, posterior, summed_scores, unknown_logit, unknown_score
 
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 DEFAULT_LENGTHS = (2_000, 5_000, 10_000, 20_000, 50_000, 100_000)
 DEFAULT_TAUS = (3.0, 10.0, 30.0, 100.0, 300.0, 1000.0, 1e4, float("inf"))
@@ -225,6 +227,11 @@ class FragmentFit:
     n_sites: np.ndarray      # [n] motif sites in the fragment
     difference: np.ndarray   # [n] methylome difference to the own bin (the gate statistic of contig decisions)
     contig: np.ndarray | None = None  # [n] source contig (fragments of one contig are not independent)
+    # [n, M] log P(sites | group unmethylated / methylated) under the calibration model's population prior split at
+    # 0.5 (FittedModel.state_terms): the unknown's score of --unknown-prior unbinned for any state frequencies c,
+    # sum_m log((1 - c) e^off + c e^on) (with_unknown_shares); None for stored dumps
+    state_off: np.ndarray | None = None
+    state_on: np.ndarray | None = None
     # "bin-parsimony" (set by calibrate(), as on every run since 0.11.1): the relatives test's SE over bins; without
     # it over single fragments (the field's default, kept as it was for stored dumps and direct callers)
     features: frozenset = frozenset()
@@ -237,6 +244,15 @@ class FragmentFit:
     @property
     def H(self) -> int:
         return self.S.shape[1]
+
+    def with_unknown_shares(self, c: np.ndarray) -> "FragmentFit":
+        """A copy whose unknown hypothesis is the unbinned-genome model with methylated share c[m] per group (the
+        deployed unknown of --unknown-prior unbinned) instead of the calibration's community draw."""
+        if self.state_off is None:
+            raise ValueError("these calibration pieces carry no state terms")
+        c = np.clip(np.asarray(c, np.float64), 1e-9, 1 - 1e-9)
+        Su = np.logaddexp(np.log1p(-c)[None] + self.state_off, np.log(c)[None] + self.state_on).sum(1)
+        return dataclasses.replace(self, Su_comm=Su, R={}, _cache={})
 
     def _bins(self, T: float):
         """Per kept fragment at temperature T: own-bin logit, log sum over all bins, log sum over the others."""
@@ -590,6 +606,12 @@ def calibrate(L_chunks, chunk_bin, n_bins, group_modtype, grid, frags: pl.DataFr
     # everything a refit or a report on the deployed posteriors needs, for all fragments with an independent
     # profile (rest); the methylome difference is the gate statistic of contig decisions, computed the same way
     rest = np.flatnonzero(has_rest)
+    # the pieces' state terms, so that their unknown can later be the deployed one (calibration_check)
+    if len(rest):
+        st = best_model.state_terms(SimpleNamespace(Lp=sc_best.Lp, lp_rows=None))   # [n, M] each, batched
+        st_off, st_on = st[0][rest], st[1][rest]
+    else:
+        st_off = st_on = None
     obs = [grid.summarize(L_frag[rest[s:s + 2000]].astype(np.float64)) for s in range(0, len(rest), 2000)]
     lo95 = np.concatenate([o[1] for o in obs]) if obs else np.zeros((0, L_frag.shape[1]))
     hi95 = np.concatenate([o[2] for o in obs]) if obs else np.zeros((0, L_frag.shape[1]))
@@ -603,7 +625,7 @@ def calibrate(L_chunks, chunk_bin, n_bins, group_modtype, grid, frags: pl.DataFr
                      kept=keep[rest], distinct=distinct_rest, length=frags["length"].to_numpy()[rest],
                      n_sites=(n_sites_frag[rest] if n_sites_frag is not None else np.zeros(len(rest))),
                      difference=difference, contig=frags["contig"].to_numpy()[rest], features=frozenset(DEFAULT), temps=tuple(temps), etas=tuple(etas), lams=tuple(lams),
-                     allow_sharpening=allow_sharpening)
+                     allow_sharpening=allow_sharpening, state_off=st_off, state_on=st_on)
 
     def fragment_losses(T, Su_a, Su_b):
         """Per-fragment log loss in test A, and in test B over the decidable fragments."""
@@ -1015,3 +1037,66 @@ def calibrate_decisions(ff: FragmentFit | None, contigs: ContigScores, rules: di
     return res
 
 
+
+
+# ------------------------------------------------------------------------------------------------------------------
+# Calibration where decisions are made (contig-model review 2026-11-27, calibration critique rank 3): per run, the
+# observed against the expected errors of the calibration pieces whose top probability lies in the band where calls
+# are made, by test and piece length, with an interval from resampling whole bins.
+
+CHECK_BAND = (0.9, 0.999)
+CHECK_BOOT = 1000
+
+
+def calibration_check(ff: FragmentFit, temperature, eta, lam, p_unknown: float, bin_names: list[str],
+                      band=CHECK_BAND, n_boot: int = CHECK_BOOT, seed: int = 20261127) -> list[dict]:
+    """Observed / expected errors of the kept calibration pieces with top probability in [band[0], band[1]), at the
+    deployed temperature, unknown model and unknown share (ff: the pieces scored against the unknown the decisions
+    use, FragmentFit.with_unknown_shares). Tests:
+      A      host present: candidates all bins and the unknown; right answer the piece's bin;
+      B      host absent, the pieces the temperature fit uses in test B (bin decidable from its nearest competitor);
+      B_all  host absent, every kept piece (look-alike bins included: the open set as deployment meets it).
+    An error is a top label other than the right one; expected errors are the sum of 1 - top probability. Per test
+    and piece length (and all lengths): n, observed, expected, their ratio with a 95% percentile interval from
+    n_boot resamples of the source bins (the pieces of one bin share its profile: they are not independent), and the
+    three bins contributing most errors (source bins; in test B also the bins that wrongly won). Reports only."""
+    k = np.flatnonzero(ff.kept)
+    if not len(k):
+        return []
+    H = ff.H
+    T = np.median(np.atleast_1d(temperature)) if np.ndim(temperature) else temperature
+    Pa, Pb = ff.posteriors(T, eta, lam, p_unknown, k)
+    src, flen = ff.fbin[k], ff.length[k]
+    tests = [("A", np.ones(len(k), bool), Pa, src), ("B", ff.distinct[k], Pb, np.full(len(k), H)),
+             ("B_all", np.ones(len(k), bool), Pb, np.full(len(k), H))]
+    rng = np.random.default_rng(seed)
+    nb = int(src.max()) + 1 if len(src) else 0
+    draws = rng.integers(0, nb, (n_boot, nb)) if nb else np.zeros((n_boot, 0), np.int64)
+    labels = list(bin_names) + ["unknown"]
+    rows = []
+    for test, sel0, P, truth in tests:
+        top, ptop = P.argmax(1), P.max(1)
+        inband = sel0 & (ptop >= band[0]) & (ptop < band[1])
+        err = top != truth
+        for Lf in sorted(set(flen.tolist())) + ["all"]:
+            s = inband & (np.ones(len(k), bool) if Lf == "all" else flen == Lf)
+            obs, exp = float(err[s].sum()), float((1 - ptop[s]).sum())
+            ob = np.bincount(src[s], weights=err[s].astype(float), minlength=nb)
+            ex = np.bincount(src[s], weights=1 - ptop[s], minlength=nb)
+            lo = hi = np.nan
+            if s.any() and nb:
+                bo, be = ob[draws].sum(1), ex[draws].sum(1)
+                r = np.where(be > 0, bo / np.where(be > 0, be, 1), np.nan)
+                if np.isfinite(r).any():
+                    lo, hi = (float(x) for x in np.nanpercentile(r, [2.5, 97.5]))
+
+            def top3(idx):
+                c = np.bincount(idx, minlength=H + 1)
+                o = np.argsort(-c, kind="stable")[:3]
+                return ";".join(f"{labels[i]}:{int(c[i])}" for i in o if c[i] > 0)
+            rows.append({"test": test, "length": str(Lf), "p_lo": band[0], "p_hi": band[1], "pieces": int(s.sum()),
+                         "observed_errors": int(obs), "expected_errors": exp,
+                         "observed_over_expected": obs / exp if exp > 0 else np.nan, "lo95": lo, "hi95": hi,
+                         "top_source_bins": top3(src[s & err]),
+                         "top_wrong_winners": top3(top[s & err])})
+    return rows

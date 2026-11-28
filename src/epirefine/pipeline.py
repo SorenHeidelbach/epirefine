@@ -22,7 +22,7 @@ from . import io as pio
 from . import runinfo
 from .calibrate import (DEFAULT_LENGTHS, DEFAULT_SIGMAS, DEFAULT_TAUS, ContigScores, CoreOptions, SitesLaw,
                         calibrate, calibrate_decisions, contig_chunks, fragment_chunks,
-                        calibration_guard, calibration_guard_law, fragments_per_bin, select_fragments)
+                        calibration_check, calibration_guard, calibration_guard_law, fragments_per_bin, select_fragments)
 from .detection import detection_table, fit_detection_by_bin
 from .grid import Grid
 from .assignability import contig_evidence
@@ -617,6 +617,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _log(f"motif noise filter: {len(drop)} of {noise.height} measured groups dropped (intermediate calls at their sites in "
              f">= 20% of bins): {', '.join(str(g) for g in drop)}")
     keep_groups = ~pl.col("group").is_in(drop)
+    noise_dropped = list(drop)   # (the name drop is reused by the redundancy step below)
     counts = (pl.scan_parquet(parts).filter((pl.col("n") >= min_cov) & keep_groups)
               .group_by("group", "n", "k").agg(pl.len().alias("w")).collect())
     _log(f"{int(counts['w'].sum())} sites with coverage >= {min_cov}")
@@ -827,6 +828,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     all_lp_rows = unknown_prior == "unbinned"
     unknown_prof = None   # the unknown hypothesis of the expected evidence: None = the community draw (log_pi)
     unknown_states = None  # the same as (l_off, l_on, c) for the reverse direction; None = the community draw's
+    c_unb = None          # the unbinned-genome model's methylated share per group (--unknown-prior unbinned)
     sc = model.score(L_t, lp_rows=None if all_lp_rows else [i for i, c in enumerate(targets) if c in host_set])
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
@@ -1167,6 +1169,35 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
              f"{kinds['gc']}, kmer {kinds['kmer']}; not assessable: coverage {n_na['coverage']}, gc {n_na['gc']}, "
              f"kmer {n_na['kmer']}); cut-offs coverage {warn_coverage_fold:g}x either way, |gc z| > {warn_gc_z:g}, "
              f"kmer ratio >= {warn_kmer_ratio:g}; nothing blocked; {time.time() - t_w:.1f} s")
+        # context of flags and placements (contig-model review 2026-11-27, item 8; reported only): coverage ratio, GC
+        # difference and the reference bin's methylated motifs on the contig, against the contig's own bin for a flag
+        # or move and the bin it is placed into for an inclusion
+        t_c = time.time()
+        flagged = ref.contaminant & (given >= 0)
+        inc = (ref.include_bin >= 0) & (given < 0)
+        ctx_rows = np.flatnonzero(flagged | inc)
+        ref_bin = np.where(flagged, given, np.where(inc, ref.include_bin, -1))
+        need = np.zeros(len(targets), bool)
+        need[ctx_rows] = True
+        need |= np.isin(given, np.unique(ref_bin[ctx_rows]))
+        gc = np.full(len(targets), np.nan)
+        for i in np.flatnonzero(need):
+            cnt = np.bincount(np.asarray(asm.seq(cid[targets[i]])), minlength=5)
+            acgt = int(cnt[:4].sum())
+            gc[i] = float(cnt[1] + cnt[2]) / acgt if acgt else np.nan
+        bin_meth = phi_bin >= 0.5
+        if noise_dropped:
+            bin_meth[:, np.asarray(noise_dropped, np.int64)] = False
+        ctx = pwarn.flag_context(ctx_rows, ref_bin, coverage, L_arr, gc, given, H, bin_meth, n_sites_group,
+                                 phi_obs[0])
+        ctx["context_bin"] = np.array([bins[b] if b >= 0 else "" for b in ref_bin], dtype=object)
+        ctx["context_rows"] = np.zeros(len(targets), bool)
+        ctx["context_rows"][ctx_rows] = True
+        warn["context"] = ctx
+        _log(f"flag context: {len(ctx_rows)} flagged or included contigs (coverage ratio, GC difference, host motifs); "
+             f"of {int(flagged.sum())} flags, {int(((ctx['host_motifs_unmethylated'] > 0) & (ctx['host_motifs_methylated'] == 0) & flagged).sum())} "
+             f"read every host motif with sites unmethylated, {int(((ctx['host_motifs_no_sites'] > 0) & (ctx['host_motifs_unmethylated'] == 0) & (ctx['host_motifs_methylated'] == 0) & flagged).sum())} "
+             f"have no site of a host motif; {time.time() - t_c:.1f} s")
     p_unknown = ref.p_unknown
     params.update(p_unknown=p_unknown, contamination_rate=ref.eps,
                   contamination_detection="skipped: one bin only" if H == 1 else "done")
@@ -1180,6 +1211,17 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _write(pl.DataFrame(ffit.false_flags(dfit, p_unknown, ref.eps, threshold_given, min_methylome_difference)),
                out / "calibration" / "false_flag_rate.tsv")
         _write(pl.DataFrame(ffit.deployed_reliability(dfit, p_unknown, ref.eps)), out / "calibration" / "reliability_deployed.tsv")
+        # calibration where calls are made (P 0.9-0.999), against the unknown the decisions use (report only)
+        ff_dep = ffit.with_unknown_shares(c_unb) if c_unb is not None and ffit.state_off is not None else ffit
+        chk = calibration_check(ff_dep, temperature, dfit["eta"], dfit["lam"], p_unknown, bins)
+        _write(pl.DataFrame(chk), out / "calibration" / "calibration_check.tsv")
+        for r in chk:
+            if r["length"] == "all":
+                oe = "n/a" if not np.isfinite(r["observed_over_expected"]) else (
+                    f"{r['observed_over_expected']:.2f} [{r['lo95']:.2f}, {r['hi95']:.2f}]")
+                _log(f"calibration check, test {r['test']}: {r['pieces']} pieces at P {r['p_lo']:g}-{r['p_hi']:g}, "
+                     f"{r['observed_errors']} errors against {r['expected_errors']:.1f} expected (observed / expected "
+                     f"{oe}){'; most from ' + r['top_source_bins'] if r['top_source_bins'] else ''}")
     write_outputs(out, targets, lengths, given, bins, ref, n_sites, sole_contig, P, diff, redundancy,
                   evidence=evidence, evidence_reverse=evidence_rev, min_evidence=min_evidence, coverage=coverage, low_coverage=low_cov, too_short=short,
                   regional=regional, warnings=warn,
