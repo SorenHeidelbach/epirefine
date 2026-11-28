@@ -78,3 +78,56 @@ def test_unbinned_contig_needs_both_directions_low(tmp_path):
     t = pl.read_csv(tmp_path / "contig_decisions.tsv", separator="\t")
     assert t["status"].to_list() == ["no_methylation_evidence", "unbinned", "unbinned"]
     assert t["expected_evidence_reverse"][1] == 6.0
+
+
+def test_reverse_evidence_values_are_the_expectation_over_the_unknowns_states():
+    """The reverse direction's values, not only their finiteness (release review 2026-11-28).
+
+    A genome without a bin is unmethylated (level x_off) in a group with weight 1 - c and methylated (x_on) with
+    weight c. A bin sits at the unknown's mean level (1 - c) x_off + c x_on. Sites drawn from the unknown genome
+    sit at x_off or x_on, never at the mean, so they tell the unknown from that bin clearly: the reverse evidence
+    must be large and positive. With point-mass profiles and n error-free reads per group every term has a closed
+    form: Lp[g] = n (phi log x_g + (1 - phi) log(1 - x_g)) at the true level phi, and per group the log BF of the
+    unknown over the bin is logaddexp(log(1 - c) + Lp[g_off], log c + Lp[g_on]) - Lp[g_b], averaged over the two
+    states with weights 1 - c and c. The first version (73551db) took one Asimov table at the mean level, where
+    the bin explains the sites best: its value is negative here, and this test fails on it."""
+    grid = Grid(64)
+    x = grid.x
+    model = object.__new__(M.FittedModel)
+    model.grid, model.n_bins = grid, 1
+    model.T = M.transition_spec(grid, float("inf"))
+    Mg, n, tiny = 3, 40.0, 1e-300
+    g_off, g_on = int(np.argmin(np.abs(x - 0.05))), int(np.argmin(np.abs(x - 0.9)))
+    c = np.array([0.5, 0.3, 0.7])
+
+    def point(g):
+        p = np.full(len(x), tiny)
+        p[g] = 1.0
+        return np.log(p / p.sum())
+
+    l_off = np.tile(point(g_off), (Mg, 1))
+    l_on = np.tile(point(g_on), (Mg, 1))
+    g_b = [int(np.argmin(np.abs(x - ((1 - cm) * x[g_off] + cm * x[g_on])))) for cm in c]
+    model.log_prof = np.stack([point(g) for g in g_b])[None]                          # [1, M, G]
+    H1 = np.tile(n * np.log(x), (1, Mg, 1))                                            # [U=1, M, G]
+    H0 = np.tile(n * np.log1p(-x), (1, Mg, 1))
+    temperature = 2.0
+    got = A.margin_unknown_vs_bin(model, H1, H0, np.array([0]), temperature, (l_off, l_on, c))[0]
+
+    def lp(phi, g):
+        return n * (phi * np.log(x[g]) + (1 - phi) * np.log1p(-x[g]))
+
+    want = 0.0
+    for m, cm in enumerate(c):
+        for w, phi in ((1 - cm, x[g_off]), (cm, x[g_on])):
+            du = np.logaddexp(np.log1p(-cm) + lp(phi, g_off), np.log(cm) + lp(phi, g_on)) - lp(phi, g_b[m])
+            want += w * du
+    want /= temperature
+    np.testing.assert_allclose(got, want, rtol=1e-9)
+    assert want > 10 * Mg / temperature
+    # the first version's value: one Asimov table at the unknown's mean level, where the bin fits best
+    old = 0.0
+    for m, cm in enumerate(c):
+        phi = (1 - cm) * x[g_off] + cm * x[g_on]
+        old += np.logaddexp(np.log1p(-cm) + lp(phi, g_off), np.log(cm) + lp(phi, g_on)) - lp(phi, g_b[m])
+    assert old / temperature < 0 < got
