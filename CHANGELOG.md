@@ -124,6 +124,12 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   (about 26 bytes per site: the coverage ridge of every large sample). Now each part is read alone and the sites of
   a contig split across parts are collected and its median taken at the end (`contig_coverage`): the same median,
   the half rule `n * (1 + half)` included. Output files byte-identical; test with contigs split across parts.
+- **Reverse evidence on threads** (same design note, option 3). The reverse direction of the expected evidence
+  (the unknown over the best bin, for every unbinned contig) took its log-sums along the grid on one thread. They now
+  run on the evidence step's threads, row by row; the batches and the marginal products are unchanged, so the values
+  are the same bits for any thread count (test against the one-thread loop). It is still computed for every
+  unbinned contig: restricting it to contigs above the estimate gate would be faster but would write NaN evidence
+  for the others (an option for the user, not taken).
 - **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
   one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
   pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and
