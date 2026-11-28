@@ -6,6 +6,17 @@ effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the d
 ## Unreleased
 
 ### Added
+- **Checks of the caller fit** (site model review, 2026-11-27). The fit of the caller model now warns in the log,
+  one line per kind naming the motif groups: an optimiser that did not report convergence (its result is used as
+  before: the best of its starting points), a methylated component with a mean below 0.6, a concentration at its
+  bound, and a methylated component that rests on a single labelled bin. `detection_model.tsv` gains `omega` (the
+  fitted share of methylated sites in the bins labelled methylated, empty when the component is the modification
+  type's) and `meth_bins` (the number of bins labelled methylated). Nothing else changes: on the example data and
+  the 30 realistic development communities every other output file is byte-identical to the code before, and the
+  old columns of `detection_model.tsv` are identical. How often the warnings fire there (development): no
+  convergence 4 fits in 4 of 30 communities; methylated mean below 0.6 15 groups in 13; concentration at a bound 0;
+  one labelled methylated bin 1,195 groups in 30 (a motif methylated by one genome is the usual case in those
+  communities).
 - **Placement warnings in `contig_decisions.tsv`** (user, 2026-11-27: "Add a warnings cokumns and put all warnings
   there. Also use the kmer as a warning. Report the magnitude of the divergence"). For every placement (inclusion or
   move), measured against the bin the contig is placed into: `coverage_fold` (the contig's coverage over the bin's

@@ -636,7 +636,8 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _log(f"redundant motif groups: {int((group_w < 1).sum())} groups in {wtab.filter(pl.col('cluster_size') > 1)['cluster'].n_unique()} "
              f"clusters down-weighted (effective groups {group_w.sum():.0f} of {n_groups})")
     det = fit_detection_by_bin(counts_bin, dict(enumerate(group_modtype)),
-                               workers=workers or min(16, _cores()))
+                               workers=workers or min(16, _cores()), log=_log,
+                               group_names=dict(describe_groups(motifs, group_of).select("group", "motifs").iter_rows()))
     _write(detection_table(det), out / "detection_model.tsv")
     _log("detection model fitted")
 

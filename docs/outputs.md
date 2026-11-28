@@ -194,8 +194,11 @@ columns), so scripts written for that format read them unchanged.
 - **`detection_model.tsv`**: the basecaller model per motif group (`group`): the mean share of reads called modified
   at unmethylated (`mu0`) and at methylated sites (`mu1`), their concentrations (`kappa0`, `kappa1`; small = more
   spread between sites), `pi1`, the share of the labelled sites (those of bins clearly unmethylated or clearly
-  methylated in the group) that come from methylated bins, and `n_sites`, the group's sites with at least
-  `--min-cov` calls on binned contigs.
+  methylated in the group) that come from methylated bins, `n_sites`, the group's sites with at least
+  `--min-cov` calls on binned contigs, `omega`, the fitted share of methylated sites in the bins labelled methylated
+  (the methylated component is fitted there as a mixture with the unmethylated one; empty (`NaN`) when no bin is
+  labelled methylated and the group takes its modification type's component), and `meth_bins`, the number of bins
+  labelled methylated (a component that rests on one bin is warned about in the log).
 
 ## Diagnostics
 

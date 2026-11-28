@@ -366,7 +366,7 @@ partly methylated. Each group is then fitted the same way by maximum *a posterio
 deviation 2) on $(\operatorname{logit} 2\mu_0, \log\kappa_0)$ and $(\operatorname{logit}(2\mu_1 - 1), \log\kappa_1)$
 centred on its modification type's fit. A group without unmethylated (methylated) pairs takes its type's component;
 a type without labelled pairs of one kind uses fixed values ($\mu_0 = 0.05, \kappa_0 = 10$; $\mu_1 = 0.85,
-\kappa_1 = 10$). Fits use L-BFGS-B from several starting points. Unbinned contigs do not enter the fit.
+\kappa_1 = 10$). Fits use L-BFGS-B from several starting points; the best is used. The fits are checked but not changed: the log warns, naming the groups, when the optimiser does not report convergence, when a methylated component's mean is below 0.6, when a concentration ends at its bound (0.3 or $10^4$) and when a group's methylated component rests on a single labelled bin. Unbinned contigs do not enter the fit.
 `detection_model.tsv` reports the fit; its `pi1` is the share of labelled sites that come from methylated bins.
 
 (Earlier versions fitted the caller model as a two-component mixture on all sites of the sample. When few of many bins

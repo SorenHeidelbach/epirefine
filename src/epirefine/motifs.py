@@ -558,8 +558,11 @@ def noisy_groups(parts: list[str], contig_bin: "pl.DataFrame", contigs: list[int
     every GATC has its GATC sites at either ~1 or ~0, with a mix set by sequence composition; a bipartite
     motif can follow a genome's Dam status. What marks noise is that the *sites* are intermediate (each
     site has some reads called methylated), on most genomes. On ZymoFecal, 4mC calls on CCNGG-type
-    contexts did this in 20-81% of bins (mean fraction 0.15-0.3, a third of sites intermediate): most
-    likely 5mC at those sites leaking into the 4mC call.
+    contexts did this in 20-81% of bins (mean fraction 0.15-0.3, a third of sites intermediate). The
+    cause is a 4mC false positive of the caller at unmodified CCGGG-type sites, not 5mC leaking into the
+    4mC call: on the development isolates, an E. coli without any C methyltransferase (dam- dcm-) reads
+    14% 4mC at the three CCGGG-type groups, while a genome that does 5mC-methylate CCSGG reads 0.25%
+    there (dev log, site model critique of 2026-11-27).
 
     Per (contig, group), over the given binned contigs (cache ids, typically those >= 10x): sites with
     >= min_reads reads; the contig is noise-like for the group when it has >= min_sites such sites, their
