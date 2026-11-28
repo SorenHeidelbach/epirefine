@@ -234,6 +234,37 @@ def _same_partition(a, b) -> bool:
     return [fa.setdefault(x, len(fa)) for x in a] == [fb.setdefault(x, len(fb)) for x in b]
 
 
+def contig_coverage(parts: list[str]) -> dict[int, float]:
+    """Median reads per motif site of every contig in the site-cache parts: {contig id: median}.
+
+    With --strand-sites auto or groups some occurrences are stored as two single-strand sites (column half); their
+    reads are doubled (n * (1 + half)), so that the coverage of a contig does not depend on how many of its sites
+    were cut. The parts are read one at a time (all parts at once held about 26 bytes per site: the run's peak on
+    the largest samples). Most contigs lie in one part; the sites of a contig split across parts are collected and
+    its median taken over all of them at the end: the same median (the same values, and a median does not depend
+    on their order).
+    """
+    has_half = "half" in pl.scan_parquet(parts[0]).collect_schema().names() if parts else False
+    n_site = pl.col("n") * (1 + pl.col("half")) if has_half else pl.col("n")
+    cols = ["contig", "n", "half"] if has_half else ["contig", "n"]
+    seen: dict[int, int] = {}
+    for f in parts:
+        for c in pl.read_parquet(f, columns=["contig"])["contig"].unique().to_list():
+            seen[c] = seen.get(c, 0) + 1
+    split = pl.DataFrame({"contig": sorted(c for c, k in seen.items() if k > 1)}, schema={"contig": pl.Int32})
+    cov: dict[int, float] = {}
+    held = []
+    for f in parts:
+        d = pl.read_parquet(f, columns=cols).select("contig", n_site.alias("v"))
+        if split.height:
+            held.append(d.join(split, on="contig", how="semi"))
+            d = d.join(split, on="contig", how="anti")
+        cov.update(d.group_by("contig").agg(pl.col("v").median()).iter_rows())
+    if held:
+        cov.update(pl.concat(held).group_by("contig").agg(pl.col("v").median()).iter_rows())
+    return cov
+
+
 def _batched_summary(grid, logp_fn, n, batch=2000):
     """grid.summarize over units in batches; logp_fn(slice) -> log densities [b, M, G].
 
@@ -600,9 +631,8 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # fragments and the estimates. Against Hi-C on ZymoFecal, flags on contigs below 5x were confirmed for 12.5%
     # (81% at >= 10x).
     # With --strand-sites auto or groups some occurrences are stored as two single-strand sites (column half); their reads
-    # are doubled here, so that the coverage of a contig does not depend on how many of its sites were cut.
-    n_site = pl.col("n") * (1 + pl.col("half")) if "half" in pl.scan_parquet(parts).collect_schema().names() else pl.col("n")
-    cov_of = dict(pl.scan_parquet(parts).group_by("contig").agg(n_site.median()).collect().iter_rows())
+    # are doubled (contig_coverage), so that the coverage of a contig does not depend on how many of its sites were cut.
+    cov_of = contig_coverage(parts)
     # motif groups whose methylation is partial on many contigs of many genomes are caller noise:
     # they are dropped from every pass below (caller fit, likelihood tables, evidence)
     drop = []

@@ -119,6 +119,11 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   contigs; the temp folder needs about one more contig-table size during the scores step (if it cannot be written
   the old path runs). Tables of at most 8,192 contigs are scored at once as before. Output files byte-identical:
   tests for batch sizes 2,048/4,096 (model) and 16/32/48 (pipeline, one and three workers) against the old path.
+- **Contig coverage taken part by part** (same design note, option 2). The median reads per motif site of every
+  contig ran as one query over all site-cache parts, which under `--strand-sites groups` also read the half column
+  (about 26 bytes per site: the coverage ridge of every large sample). Now each part is read alone and the sites of
+  a contig split across parts are collected and its median taken at the end (`contig_coverage`): the same median,
+  the half rule `n * (1 + half)` included. Output files byte-identical; test with contigs split across parts.
 - **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
   one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
   pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and
