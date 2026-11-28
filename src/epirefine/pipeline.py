@@ -31,6 +31,7 @@ from .model import (LOO_BATCH, LOO_THREADS_MIN, FittedModel, _cores, _n_threads,
 from .motifs import (build_records, describe_groups, group_motifs, noisy_groups, redundancy_weights,
                      specificity_ranks)
 from .redundancy import inclusion_redundancy
+from . import composition
 from .refine import bin_evidence_table, flagged_share_per_bin, regional_pattern, withdraw_as_mixed, write_outputs
 from .sites import EncodedAssembly, RowFile, drop_pages, table_file_error, extract_sites, same_pairs, unit_tables
 from . import sitecache
@@ -425,7 +426,9 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         redundancy_order="independent", two_state_warning=0.2,
         unknown_prior="unbinned", unknown_prior_strength=5.0, siteless_bin_guard=False, unknown_share=None,
         temperature_law="grid", evidence_temperature="median", relatives=None, calibration_seed=None,
-        temp_dir=None, tables_in_memory=False):
+        temp_dir=None, tables_in_memory=False, kmer_check=False, kmer_check_exempt=None,
+        kmer_check_scope="placements", kmer_check_max_window=composition.MAX_WINDOW,
+        kmer_check_percentile=composition.PERCENTILE, kmer_check_margin=composition.MARGIN):
     """The calibration is that of 0.10 with the relatives test resampled over bins (0.11.1); the options that
     lost were removed in 0.12 (U12, D63: the calibration feature list, rejected rule variants and WP3 designs;
     see CHANGELOG).
@@ -457,12 +460,32 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     from: the calibration pieces (binned contigs at the coverage gate), the unbinned-genome prior, the unknown share,
     the contamination rate and the weights of the regional model. Up to 0.12 one gate (5x, 1 kb) did both; raising
     the call gate alone leaves everything the model learns unchanged. A contig gets a call only when it passes both
-    gates. Coverage is the same measure in both: the contig's median reads per motif site in this sample."""
+    gates. Coverage is the same measure in both: the contig's median reads per motif site in this sample.
+
+    kmer_check (off by default): a placement is blocked when the contig's tetranucleotide composition is further from
+    the bin's than that of 99% of 200 pieces of the bin's own sequence of the same length (composition.py).
+    kmer_check_scope 'placements' checks inclusions and moves, 'inclusions' only inclusions of unbinned contigs;
+    kmer_check_exempt: a file of contig names (one per line) that skip the check (plasmids, viruses).
+    kmer_check_max_window: a contig at least twice this long is judged by the median distance of its windows of this
+    length, against the bin's windows of this length. kmer_check_percentile (100 = the maximum of the bin's windows)
+    and kmer_check_margin: blocked when the contig's distance exceeds margin x that percentile of the bin's windows."""
     args = dict(locals())  # first statement: the options as given
     runinfo.begin(args, _log)  # first log lines (version, command, inputs) and option ranges, before any work
     # the inputs are checked before anything is read or written: a missing file or a wrong table must not
     # cost the minutes (hours on a large sample) it takes to reach the place where it is used
     runinfo.check_inputs(args)
+    if kmer_check_exempt is not None:
+        if not kmer_check:
+            raise pio.InputError("--kmer-check-exempt needs --kmer-check")
+        runinfo.check_file(kmer_check_exempt, "k-mer check exemption list")
+    if kmer_check and kmer_check_max_window < 1000:
+        raise pio.InputError(f"--kmer-check-max-window must be at least 1000, got {kmer_check_max_window}")
+    if kmer_check and not (0 < kmer_check_percentile <= 100):
+        raise pio.InputError(f"--kmer-check-percentile must be in (0, 100], got {kmer_check_percentile}")
+    if kmer_check and not kmer_check_margin > 0:
+        raise pio.InputError(f"--kmer-check-margin must be positive, got {kmer_check_margin}")
+    if kmer_check_scope not in ("placements", "inclusions"):
+        raise pio.InputError(f"--kmer-check-scope must be placements or inclusions, got {kmer_check_scope}")
     provenance = runinfo.provenance(args)
     est_cov, est_len = estimate_gates(min_contig_coverage, min_contig_length, estimate_min_coverage, estimate_min_length)
     provenance.update(estimate_gate_used=[est_cov, est_len])
@@ -1095,6 +1118,56 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         drop = inc[redundancy[inc] >= max_redundancy]
         ref.include_bin[drop] = -1
         _log(f"redundancy: {len(drop)} of {len(inc)} inclusions dropped (>= {max_redundancy:g} of their k-mers already in the bin)")
+    # composition check (option): a placement whose tetranucleotide composition is far from the bin's, measured
+    # against pieces of the bin's own sequence of the same length, is blocked; methylation alone cannot tell
+    # genomes with the same motifs apart
+    kmer = None
+    if kmer_check:
+        t_k = time.time()
+        exempt = set(pio.read_contig_list(kmer_check_exempt)) if kmer_check_exempt else set()
+        inc = np.flatnonzero(ref.include_bin >= 0)
+        if kmer_check_scope == "inclusions":
+            inc = inc[given[inc] < 0]
+        kmer = {"status": np.full(len(targets), "", dtype=object), "bin": np.full(len(targets), "", dtype=object),
+                "percentile": np.full(len(targets), np.nan), "windows": np.zeros(len(targets), np.int64),
+                "window_length": np.zeros(len(targets), np.int64), "contig_windows": np.zeros(len(targets), np.int64),
+                "distance_ratio": np.full(len(targets), np.nan)}
+        is_ex = np.array([targets[i] in exempt for i in inc], bool)
+        kmer["status"][inc[is_ex]] = composition.EXEMPT
+        chk = inc[~is_ex]
+        kmembers: dict[int, list[int]] = {}
+        for i, c in enumerate(targets):
+            if given[i] >= 0 and not ref.contaminant[i]:
+                kmembers.setdefault(int(given[i]), []).append(cid[c])
+        res = composition.composition_check(asm, [(cid[targets[i]], int(ref.include_bin[i])) for i in chk], kmembers,
+                                            asm.names, bins, seed=seed, max_window=int(kmer_check_max_window),
+                                            percentile=float(kmer_check_percentile), margin=float(kmer_check_margin),
+                                            threads=workers or min(16, _cores()))
+        for i, r in zip(chk, res):
+            kmer["status"][i] = r["status"]
+            kmer["percentile"][i] = r["percentile"]
+            kmer["windows"][i] = r["windows"]
+            kmer["window_length"][i] = r["window_length"]
+            kmer["contig_windows"][i] = r["contig_windows"]
+            kmer["distance_ratio"][i] = r["ratio"]
+        kmer["bin"][inc] = [bins[int(ref.include_bin[i])] for i in inc]
+        blocked = inc[kmer["status"][inc] == composition.BLOCKED]
+        ref.include_bin[blocked] = -1
+        counts = {k: int((kmer["status"][inc] == k).sum()) for k in
+                  (composition.PASSED, composition.BLOCKED, composition.NOT_ASSESSABLE, composition.EXEMPT)}
+        n_matched = len(exempt & set(targets))
+        params.update(kmer_check_result=dict(counts, n_exempt_listed=len(exempt), n_exempt_matched=n_matched,
+                                             seconds=round(time.time() - t_k, 2)))
+        if exempt:
+            _log(f"k-mer check: {n_matched} of {len(exempt)} names in the exemption list are contigs of the assembly")
+            if n_matched == 0:
+                _log("WARNING: no name in the k-mer check exemption list matches a contig of the assembly "
+                     "(check the contig names)")
+        _log(f"k-mer check: {counts['blocked']} of {len(inc)} placements blocked (distance above "
+             f"{kmer_check_margin:g} x the {kmer_check_percentile:g}th percentile of the bin's own pieces), "
+             f"{counts['passed']} passed, "
+             f"{counts['not_assessable']} not assessable (bin too small), {counts['exempt']} exempt; "
+             f"{time.time() - t_k:.1f} s")
     p_unknown = ref.p_unknown
     params.update(p_unknown=p_unknown, contamination_rate=ref.eps,
                   contamination_detection="skipped: one bin only" if H == 1 else "done")
@@ -1110,7 +1183,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _write(pl.DataFrame(ffit.deployed_reliability(dfit, p_unknown, ref.eps)), out / "calibration" / "reliability_deployed.tsv")
     write_outputs(out, targets, lengths, given, bins, ref, n_sites, sole_contig, P, diff, redundancy,
                   evidence=evidence, min_evidence=min_evidence, coverage=coverage, low_coverage=low_cov, too_short=short,
-                  regional=regional,
+                  regional=regional, kmer=kmer,
                   withhold_candidates=bool((params.get("calibration_guard") or {}).get("fired")))
     _write(bin_ev, out / "bin_evidence.tsv")
     for w in spill_sync:  # never read (no mixed contig): the outputs stand, but the folder had a write error
