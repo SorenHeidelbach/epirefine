@@ -4,6 +4,7 @@ import argparse
 import sys
 import traceback
 
+from . import composition, placement_warnings
 from .calibrate import DEFAULT_LENGTHS
 
 
@@ -57,18 +58,44 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--max-redundancy", type=float, default=0.3,
                    help="don't include a contig when at least this share of its k-mers is already in the bin "
                         "(1 = no redundancy check)")
+    g.add_argument("--no-warnings", action="store_true",
+                   help="don't measure placements against their new bin (contig_decisions.tsv then has no columns "
+                        "coverage_fold, gc_z, kmer_distance_ratio, warnings, nor the context of flags and inclusions: "
+                        "context_bin, coverage_ratio, gc_difference, host_motifs_*). Neither blocks anything")
+    g.add_argument("--warn-coverage-fold", type=float, default=placement_warnings.COVERAGE_FOLD,
+                   help="warn when a placed contig's coverage is at least this many times above or below its new "
+                        "bin's length-weighted mean (default %(default)g)")
+    g.add_argument("--warn-gc-z", type=float, default=placement_warnings.GC_Z,
+                   help="warn when a placed contig's GC is more than this many standard deviations from 200 windows "
+                        "of its length from the bin (default %(default)g)")
+    g.add_argument("--warn-kmer-ratio", type=float, default=placement_warnings.KMER_RATIO,
+                   help="warn when a placed contig's tetranucleotide distance to the bin is at least this multiple "
+                        "of the 99th percentile of the bin's own windows (default %(default)g)")
+    g.add_argument("--warn-max-window", type=int, default=composition.MAX_WINDOW,
+                   help="longest window for the GC and k-mer warnings (bp, default %(default)d); a contig at least "
+                        "twice this long is compared through its windows of this length")
     g.add_argument("--p-unknown", type=float, help="prior probability that an unbinned contig's genome has no bin "
                                                   "(default: estimated from the unbinned contigs)")
 
     g = r.add_argument_group("which contigs are judged")
     g.add_argument("--min-evidence", type=float, default=3.0,
-                   help="contigs whose expected methylation evidence (log Bayes factor of their bin against a random "
-                        "community genome) is below this get status no_methylation_evidence instead of kept/unbinned")
-    g.add_argument("--min-contig-coverage", type=float, default=5.0,
-                   help="contigs whose median reads per motif site is below this get no decision (neither "
-                        "flagged nor included; status low_coverage) and give no calibration fragments; 0 decides all")
-    g.add_argument("--min-contig-length", type=int, default=1000,
-                   help="contigs shorter than this get no decision (status too_short); 0 decides all")
+                   help="a contig that would be kept (or left unbinned) gets status no_methylation_evidence when its "
+                        "expected methylation evidence (log Bayes factor of its bin against the genome without a bin "
+                        "that the posteriors use, divided by the temperature; unbinned contigs: in both directions) is "
+                        "below this: its bin cannot be told from a genome without a bin, or it has too few sites. A "
+                        "label only, not a sign of contamination: the contig stays in its bin (an unbinned one stays "
+                        "unbinned). Flags, moves and inclusions are not affected")
+    g.add_argument("--min-contig-coverage", type=float, default=10.0,
+                   help="contigs whose coverage (median reads per motif site, in this sample) is below this get no "
+                        "call (neither flagged nor included; status low_coverage); 0 decides all. Up to 0.12: 5")
+    g.add_argument("--min-contig-length", type=int, default=5000,
+                   help="contigs shorter than this (bp) get no call (status too_short); 0 decides all. Up to 0.12: 1000")
+    g.add_argument("--estimate-min-coverage", type=float, default=None,
+                   help="contigs the model learns from (calibration pieces, unbinned-genome prior, unknown share, "
+                        "contamination rate) need at least this coverage (default: 5, or --min-contig-coverage if lower). "
+                        "Contigs between this and --min-contig-coverage are used by the estimates but get no call")
+    g.add_argument("--estimate-min-length", type=int, default=None,
+                   help="the same for length (bp; default: 1000, or --min-contig-length if lower)")
     g.add_argument("--min-cov", type=int, default=1,
                    help="use a motif site only when it has at least this many reads (per site; not to be confused "
                         "with --min-contig-coverage, the median over a contig's sites)")
@@ -94,10 +121,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="a motif and its reverse complement in the motif list: one two-strand site per occurrence, paired "
                         "by sequence (sequence), paired only when each has a single modified position (position), or "
                         "kept as two motifs with single-strand sites (separate)")
-    g.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum",
+    g.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="groups",
                    help="reads of the two strands at one occurrence of a palindrome or complement pair: summed into one "
-                        "site (sum), kept as one site per strand (split), or summed unless the strands can differ: "
-                        "complement pairs, and occurrences where one strand is also a site of another motif group (auto)")
+                        "site unless the two strands' bases are sites of different motif groups, then one site per "
+                        "strand (groups, the default: no half-sites); always summed (sum, the default up to 0.12.0; "
+                        "reuses site caches built by those versions); kept as one site per strand (split); summed "
+                        "unless the strands can differ: complement pairs, and occurrences where one strand is also a "
+                        "site of another motif group (auto)")
     g.add_argument("--group-sample-mb", type=float, default=50,
                    help="Mb of sequence sampled to measure motif overlap for grouping")
 
@@ -125,7 +155,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "least one binned contig must be as long as the shortest")
     g.add_argument("--frags-per-bin", type=int, default=30, help="cap on calibration fragments per bin and length")
     g.add_argument("--frag-budget", type=int, default=6000,
-                   help="total calibration fragments; spread over bins and lengths (at most --frags-per-bin each)")
+                   help="target number of calibration fragments, not a total: per bin and length, this divided by (bins x "
+                        "lengths), rounded, at least 1 and at most --frags-per-bin; the total is above it with many bins "
+                        "and below it with few bins or short bins")
     g.add_argument("--contam-eps", type=float, default=0.05,
                    help="prior share of foreign chunks in a bin, used to keep contaminants out of the bin profiles "
                         "(0 = no such down-weighting and no regional model; must be below 1)")
@@ -170,9 +202,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="contig intervals of the methylome-difference gate from unweighted site likelihoods")
     g.add_argument("--eps-gated", action="store_true",
                    help="estimate the contamination rate only from contigs that pass the methylome-difference gate")
-    g.add_argument("--unknown-prior", choices=["unbinned", "bins"], default="bins",
-                   help="an unbinned genome's state in each motif group is drawn at the frequency seen among the unbinned "
-                        "contigs, or among the bins (0.10.x)")
+    g.add_argument("--unknown-prior", choices=["unbinned", "bins"], default="unbinned",
+                   help="a genome without a bin carries each motif group at the frequency seen among the unbinned "
+                        "contigs (default), or among the bins (`bins`: the default up to 0.12.0)")
     g.add_argument("--unknown-prior-strength", type=float, default=5.0,
                    help="with --unknown-prior unbinned: pseudo-contigs at the bins' frequency per motif group")
     g.add_argument("--two-state-warning", type=float, default=0.2,
@@ -241,7 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
     ck.add_argument("--shared-sites", choices=["sample", "motif"], default="sample", help="--shared-sites of the run")
     ck.add_argument("--complement-pairs", choices=["sequence", "position", "separate"], default="sequence",
                     help="--complement-pairs of the run")
-    ck.add_argument("--strand-sites", choices=["sum", "split", "auto"], default="sum", help="--strand-sites of the run")
+    ck.add_argument("--strand-sites", choices=["sum", "split", "auto", "groups"], default="groups", help="--strand-sites of the run")
     return ap
 
 
@@ -292,7 +324,8 @@ def main(argv=None):
                 grid_size=a.grid_size, p_unknown=a.p_unknown, contamination_threshold=a.contamination_threshold,
                 include_threshold=a.include_threshold, min_methylome_difference=a.min_methylome_difference,
                 max_redundancy=a.max_redundancy, min_evidence=a.min_evidence, min_contig_coverage=a.min_contig_coverage,
-                min_contig_length=a.min_contig_length, motif_noise_filter=not a.no_motif_noise_filter,
+                min_contig_length=a.min_contig_length, estimate_min_coverage=a.estimate_min_coverage,
+                estimate_min_length=a.estimate_min_length, motif_noise_filter=not a.no_motif_noise_filter,
                 group_weights=not a.no_group_weights, regional_model=not a.no_regional_model,
                 include_threshold_unmethylated=a.include_threshold_unmethylated, do_calibrate=not a.no_calibrate,
                 frag_lengths=a.frag_lengths, frags_per_bin=a.frags_per_bin, frag_budget=a.frag_budget, tau=a.tau,
@@ -309,7 +342,9 @@ def main(argv=None):
                 redundancy_order=a.redundancy_order, unknown_prior=a.unknown_prior,
                 unknown_prior_strength=a.unknown_prior_strength, unknown_share=a.unknown_share,
                 temperature_law=a.temperature_law, evidence_temperature=a.evidence_temperature, relatives=a.relatives,
-                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory)
+                temp_dir=a.temp_dir, tables_in_memory=a.tables_in_memory, placement_warnings=not a.no_warnings,
+                warn_coverage_fold=a.warn_coverage_fold, warn_gc_z=a.warn_gc_z, warn_kmer_ratio=a.warn_kmer_ratio,
+                warn_max_window=a.warn_max_window)
         except InputError as e:
             # a problem with the inputs or options: the message says what; no traceback needed
             log(f"ERROR: {e}")

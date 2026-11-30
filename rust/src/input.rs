@@ -63,6 +63,19 @@ impl Source {
         }
     }
 
+    /// Next piece of text and, for a BGZF range that ends inside a block, the text before that block once the reader
+    /// has reached it (the text of the chunk may go beyond it; None until then and for other inputs).
+    pub fn next_chunk_stop(&mut self) -> Result<(Option<&[u8]>, Option<u64>)> {
+        match self {
+            Source::Bgzf(s) => {
+                let more = s.fill()?;
+                let stop = s.stop;
+                Ok((if more { Some(&s.text[..]) } else { None }, stop))
+            }
+            _ => Ok((self.next_chunk()?, None)),
+        }
+    }
+
     /// Bytes of text delivered so far.
     pub fn text_bytes(&self) -> u64 {
         match self {
@@ -221,6 +234,8 @@ pub struct BgzfSource {
     last_isize: Option<usize>,
     check_eof: bool,
     inf: Inflater,
+    /// see Source::stop
+    stop: Option<u64>,
 }
 
 impl BgzfSource {
@@ -248,7 +263,7 @@ impl BgzfSource {
         Ok(BgzfSource {
             fh, size, off: c0, cbuf: Vec::with_capacity(2 * READ), cpos: 0, file_eof: false, c1, u1, skip: u0,
             text: Vec::with_capacity(CHUNK + (1 << 16)), text_total: 0, done: false, last_isize: None, check_eof,
-            inf: Inflater::new(),
+            inf: Inflater::new(), stop: None,
         })
     }
 
@@ -311,11 +326,17 @@ impl BgzfSource {
     }
 
     fn next_chunk(&mut self) -> Result<Option<&[u8]>> {
+        Ok(if self.fill()? { Some(&self.text) } else { None })
+    }
+
+    /// Inflates the next chunk into self.text; false at the end of the range.
+    fn fill(&mut self) -> Result<bool> {
         self.text.clear();
         while !self.done && self.text.len() < CHUNK {
             match self.c1 {
                 Some(c1) if self.off == c1 => {
                     if self.u1 > 0 {
+                        self.stop = Some(self.text_total + self.text.len() as u64);
                         self.block(Some(self.u1), None)?;
                     }
                     self.done = true;
@@ -333,9 +354,6 @@ impl BgzfSource {
             }
         }
         self.text_total += self.text.len() as u64;
-        if self.text.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(&self.text))
+        Ok(!self.text.is_empty())
     }
 }

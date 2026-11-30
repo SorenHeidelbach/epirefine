@@ -81,12 +81,17 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
            methylome_difference: np.ndarray | None = None, min_difference: float = 0.4,
            decidable: np.ndarray | None = None, unmethylated_bins: np.ndarray | None = None,
            include_threshold_unmethylated: float = 0.95, Zu: np.ndarray | None = None,
-           eps_gated: bool = False, empty_bins: np.ndarray | None = None) -> Refinement:
+           eps_gated: bool = False, empty_bins: np.ndarray | None = None,
+           can_call: np.ndarray | None = None) -> Refinement:
     """given[i] = bin index of contig i, -1 if unbinned; testable[i] = binned and scored leave-one-out.
     With one bin only (H = 1) no binned contig is tested for contamination (eps is NaN); unbinned contigs are
     still tested for inclusion into it.
     decidable[i] = False: no decision about contig i at all (e.g. coverage too low): it is neither
     flagged nor included and doesn't enter the estimates of p_unknown and the contamination rate.
+    can_call[i] = False (with decidable[i] True): contig i enters those estimates but gets no call (the call gate,
+    --min-contig-coverage and --min-contig-length, is stricter than the estimate gate since 0.13: the estimates
+    keep learning from contigs of 5x and 1 kb while calls need 10x and 5 kb). Its P(foreign) is not reported (NaN).
+    None = every decidable contig may get a call.
 
     unmethylated_bins[h] = True for bins with no detected methylation: inclusion into them needs
     include_threshold_unmethylated. Such a bin is matched by any contig that shows no methylation at
@@ -113,6 +118,7 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
     Z = S / (T[:, None] if T.ndim == 1 else T)
     Zu = Su / T if Zu is None else np.asarray(Zu, float)
     dec = np.ones(N, bool) if decidable is None else np.asarray(decidable, bool)
+    call = dec if can_call is None else dec & np.asarray(can_call, bool)
     testable = testable & dec
     unb = (given < 0) & dec
     # p_u from the unbinned contigs: "some bin, uniformly" vs "an unbinned genome"
@@ -161,12 +167,14 @@ def refine(S: np.ndarray, Su: np.ndarray, given: np.ndarray, testable: np.ndarra
     if H == 1:
         eps = np.nan  # not estimated (params.json: null)
     p_foreign[t] = r
+    p_foreign[~call] = np.nan  # in the estimate of eps, but no call: no P(foreign) reported
     contaminant = np.zeros(N, bool)
     contaminant[t] = r >= contamination_threshold
+    contaminant &= call
     if methylome_difference is not None:
         contaminant &= methylome_difference >= min_difference
 
-    candidate = unb | contaminant  # unb already excludes contigs without a decision
+    candidate = (unb & call) | contaminant  # only contigs that may get a call
     thr = np.full(N, include_threshold)
     if unmethylated_bins is not None:
         to_bin = best_alt < H
@@ -291,10 +299,13 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
                   n_sites: np.ndarray, sole: set, P: np.ndarray, methylome_difference: np.ndarray | None = None,
                   redundancy: np.ndarray | None = None, evidence: np.ndarray | None = None, min_evidence: float = 3.0,
                   coverage: np.ndarray | None = None, low_coverage: np.ndarray | None = None,
-                  too_short: np.ndarray | None = None, regional: dict | None = None, withhold_candidates: bool = False):
+                  too_short: np.ndarray | None = None, regional: dict | None = None, withhold_candidates: bool = False,
+                  warnings: dict | None = None, evidence_reverse: np.ndarray | None = None):
     """Nanomotif-compatible files + epirefine's per-contig decision table. withhold_candidates (the calibration
     guard fired, so the run makes no call): include_contigs.tsv is written with its header and no row, so that no
-    candidate reads as an inclusion to a tool that applies the file by its confidence labels."""
+    candidate reads as an inclusion to a tool that applies the file by its confidence labels. warnings (placement
+    warnings, placement_warnings.py): its columns are appended to the decision table; empty outside placements.
+    """
     H = len(bins)
     labels = bins + ["unknown"]
     given_lbl = np.array([bins[g] if g >= 0 else "" for g in given], dtype=object)
@@ -352,9 +363,13 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
     status[(ref.include_bin >= 0) & (given < 0)] = "included"
     status[(ref.include_bin >= 0) & (given >= 0)] = "moved"
     if evidence is not None:
-        # kept / unbinned only because nothing could be seen: say so (expected log BF vs a random
-        # community genome below min_evidence, or no sites at all)
-        weak = np.isin(status, ["kept", "unbinned"]) & ~(np.nan_to_num(evidence, nan=0.0) >= min_evidence)
+        # kept / unbinned only because nothing could be seen: say so (expected log BF vs the unknown genome below
+        # min_evidence, or no sites at all). evidence_reverse (unbinned contigs): the
+        # reverse direction, unknown over the best bin; such a contig has no evidence only when both are low
+        e = np.nan_to_num(evidence, nan=0.0)
+        if evidence_reverse is not None:
+            e = np.fmax(e, np.nan_to_num(evidence_reverse, nan=0.0))
+        weak = np.isin(status, ["kept", "unbinned"]) & ~(e >= min_evidence)
         status[weak] = "no_methylation_evidence"
     if low_coverage is not None:
         # coverage too low: no decision was made about these contigs (binned or not)
@@ -369,7 +384,7 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
     new_bin = np.array([bins[ref.include_bin[i]] if ref.include_bin[i] >= 0
                         else (given_lbl[i] if given[i] >= 0 and not ref.contaminant[i] else "")
                         for i in range(len(contigs))], dtype=object)
-    pl.DataFrame({
+    table = pl.DataFrame({
         "contig": contigs, "length": length, "n_sites": n_sites, "given_bin": given_lbl, "status": status,
         "new_bin": new_bin, "p_contaminant": ref.p_foreign,
         "methylome_difference": methylome_difference if methylome_difference is not None else np.full(len(contigs), np.nan),
@@ -378,9 +393,39 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         "map": [labels[k] for k in P.argmax(1)], "p_map": P.max(1), "p_unknown": P[:, -1],
         "credible_set_95": [",".join(credible_set(row, labels)) for row in P],
         "expected_evidence": evidence if evidence is not None else np.full(len(contigs), np.nan),
+        "expected_evidence_reverse": (evidence_reverse if evidence_reverse is not None
+                                      else np.full(len(contigs), np.nan)),
         "coverage": coverage if coverage is not None else np.full(len(contigs), np.nan),
         "p_regional_foreign": regional["p"][:, 1] if regional is not None else np.full(len(contigs), np.nan),
         "p_regional_mixed": regional["p"][:, 2] if regional is not None else np.full(len(contigs), np.nan),
         "foreign_segments": regional["segments"] if regional is not None else [""] * len(contigs),
         "segment_bins": regional["segment_bins"] if regional is not None else [""] * len(contigs),
-    }).write_csv(out / "contig_decisions.tsv", separator="\t", float_precision=4)
+    })
+    if warnings is not None:
+        # placement warnings: the three magnitudes of every placement (empty where not assessable or not placed),
+        # then the warnings themselves; the Nanomotif-compatible files are unchanged
+        placed = warnings["placed"]
+
+        def col(name):
+            v = np.asarray(warnings[name], float)
+            return pl.Series(name, [float(x) if p and not np.isnan(x) else None for x, p in zip(v, placed)],
+                             pl.Float64)
+        table = table.with_columns(col("coverage_fold"), col("gc_z"), col("kmer_distance_ratio"),
+                                   pl.Series("warnings", list(warnings["warnings"]), pl.Utf8))
+        ctx = warnings.get("context")
+        if ctx is not None:
+            # context of flags and inclusions (item 8 of 2026-11-27): against the contig's own bin (flag, move) or
+            # the bin it is included into; empty elsewhere
+            rows = ctx["context_rows"]
+
+            def num(name):
+                v = np.asarray(ctx[name], float)
+                return pl.Series(name, [float(x) if r and not np.isnan(x) else None for x, r in zip(v, rows)], pl.Float64)
+
+            def cnt(name):
+                return pl.Series(name, [int(x) if r else None for x, r in zip(ctx[name], rows)], pl.Int64)
+            table = table.with_columns(
+                pl.Series("context_bin", [b if r else None for b, r in zip(ctx["context_bin"], rows)], pl.Utf8),
+                num("coverage_ratio"), num("gc_difference"), cnt("host_motifs_methylated"),
+                cnt("host_motifs_unmethylated"), cnt("host_motifs_no_sites"))
+    table.write_csv(out / "contig_decisions.tsv", separator="\t", float_precision=4)

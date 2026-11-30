@@ -30,6 +30,13 @@ def base_run(community, tmp_path_factory) -> Run:
 
 
 @pytest.fixture(scope="session")
+def sum_run(community, tmp_path_factory) -> Run:
+    """The reference run with --strand-sites sum (the default up to 0.12.0: the two strands of an occurrence always
+    summed), one worker, a cold cache: the run the pre-change golden snapshot and the compiled pileup reader belong to."""
+    return run_pipeline(**community.args(tmp_path_factory.mktemp("base_sum") / "out"), strand_sites="sum")
+
+
+@pytest.fixture(scope="session")
 def sisters(tmp_path_factory):
     """The synthetic community with sister genomes (synth.SISTERS, seed 1), where the switch of 0.11 picks relatives."""
     return synth.make_community(tmp_path_factory.mktemp("sisters"), seed=1, genomes=synth.SISTERS)
@@ -39,6 +46,15 @@ def sisters(tmp_path_factory):
 def sisters_run(sisters, tmp_path_factory) -> Run:
     """The sister community at the default options (option E), one worker, a cold cache."""
     return run_pipeline(**sisters.args(tmp_path_factory.mktemp("sisters_e") / "out"))
+
+
+@pytest.fixture(scope="session")
+def sisters_bins_run(sisters, sisters_run, tmp_path_factory) -> Run:
+    """The sister community with --unknown-prior bins, the contig gates of 0.12 (5x, 1 kb) and --strand-sites sum:
+    option E as released in 0.12.0 (its own cache: sisters_run's holds the sites of the default --strand-sites groups)."""
+    out = tmp_path_factory.mktemp("sisters_bins") / "out"
+    return run_pipeline(**sisters.args(out), unknown_prior="bins", min_contig_coverage=5.0, min_contig_length=1000,
+                        strand_sites="sum")
 
 
 @pytest.fixture(scope="session")

@@ -294,3 +294,43 @@ def test_rebuild_waits_for_a_reader(community, base_run, tmp_path):
     reader.release()
     t.join(120)
     assert done.is_set() and "GGCC_m-2" in json.dumps(_manifest(out))
+
+
+def test_cache_of_strand_sites_sum_is_not_reused_by_the_default(community, base_run, sum_run, tmp_path, capsys):
+    """A cache built with --strand-sites sum (every cache of 0.12.0 and earlier) is not reused by a run at the default
+    --strand-sites groups: the key names the rule, and the reason says that --strand-sites sum would reuse it. A
+    groups cache is not reused by sum either."""
+    from epirefine.cli import main
+    from epirefine.pipeline import check_cache
+    args = dict(assembly=str(community.assembly), pileup=str(community.pileup), motifs_path=str(community.motifs))
+    old = copy_cache(sum_run, tmp_path / "old") / "cache"
+    assert "strand_sites" not in json.loads((old / "manifest.json").read_text())["inputs"]  # as 0.12.0 wrote it
+    ok, why = check_cache(old, **args)
+    assert not ok and "inputs differ (strand_sites)" in why and "give --strand-sites sum to reuse it" in why
+    assert check_cache(old, **args, strand_sites="sum")[0]
+    new = copy_cache(base_run, tmp_path / "new") / "cache"
+    assert json.loads((new / "manifest.json").read_text())["inputs"]["strand_sites"] == "groups+half"
+    ok, why = check_cache(new, **args, strand_sites="sum")
+    assert not ok and "strand_sites" in why and "to reuse it" not in why
+    with pytest.raises(SystemExit):
+        main(["cache", "check", "--cache-dir", str(old), "--assembly", str(community.assembly),
+              "--pileup", str(community.pileup), "--motifs", str(community.motifs)])
+    assert capsys.readouterr().out.startswith("would rebuild: inputs differ (strand_sites)")
+
+
+def test_cli_default_is_strand_sites_groups():
+    from epirefine.cli import build_parser
+    a = build_parser().parse_args(["run", "--assembly", "a", "--pileup", "p", "--contig-bin", "c", "--motifs", "m",
+                                   "--out", "o"])
+    assert a.strand_sites == "groups"
+
+
+def test_rerun_of_a_run_without_a_strand_rule_uses_sum(base_run, tmp_path):
+    """A params.json from before 0.11.1 has no strand_sites: its sites were those of --strand-sites sum, which a rerun
+    keeps; a recorded rule is repeated as recorded."""
+    from epirefine.runinfo import rerun_arguments
+    par = json.loads((base_run.out / "params.json").read_text())
+    assert par["strand_sites"] == "groups"
+    assert rerun_arguments(par, tmp_path / "again", log=lambda m: None)["strand_sites"] == "groups"
+    par.pop("strand_sites")
+    assert rerun_arguments(par, tmp_path / "again", log=lambda m: None)["strand_sites"] == "sum"

@@ -110,7 +110,7 @@ def test_pileup_of_another_assembly_is_a_clear_error(small_community, tmp_path):
 
 def test_no_calibration_fragments_names_the_requirement(small_community, tmp_path):
     with pytest.raises(InputError) as e:  # no contig reaches this coverage
-        run_community(small_community, tmp_path / "out", min_contig_coverage=1000.0)
-    assert "--min-contig-coverage" in str(e.value) and "--frag-lengths" in str(e.value)
+        run_community(small_community, tmp_path / "out", estimate_min_coverage=1000.0)
+    assert "--estimate-min-coverage" in str(e.value) and "--frag-lengths" in str(e.value)
     with pytest.raises(InputError, match="0 of those that length"):  # no contig is this long
         run_community(small_community, tmp_path / "out2", frag_lengths=(100_000,))

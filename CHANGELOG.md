@@ -3,6 +3,240 @@
 Versions follow semantic versioning (see `CLAUDE.md`). Each entry lists what changed and its measured
 effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the dev log).
 
+## 0.13.0 (2026-11-28): Breaking: calls only from 10x and 5 kb; genomes without a bin modelled from the unbinned contigs; no half-sites
+
+**Breaking (behaviour): the call gate.** By default EpiRefine makes calls only for contigs of at least 10x and 5 kb
+(was 5x and 1 kb). The estimates keep learning from contigs of at least 5x and 1 kb (the new estimate gate,
+`--estimate-min-coverage`, `--estimate-min-length`). `--min-contig-coverage 5 --min-contig-length 1000` gives the
+old gate back.
+
+**Results change** with the new model of a genome without a bin (`--unknown-prior unbinned`) and with the sites
+of the two strands kept apart where they belong to different motif groups (`--strand-sites groups`). Measured
+(development data: the 30 realistic communities built from the development isolates, calibration seed 1, scorer
+of the evaluation rules D125-D127, contigs of at least 10x and 5 kb; one run each):
+
+| | 0.12.0 | 0.13.0 |
+|---|---|---|
+| E1 flag precision | 413/420 (98.3%) | 413/420 (98.3%) |
+| E2 flag recall | 413/418 (98.8%) | 413/417 (99.0%) |
+| E3 put-back recall | 725/785 (92.4%) | 675/789 (85.6%) |
+| E4 placement precision | 1,009/1,443 (69.9%) | 939/954 (98.4%) |
+
+Wrong placements fall from 434 to 15; 50 fewer missing contigs are put back. The E2 and E3 denominators move because
+`no_methylation_evidence` contigs are left out of them (below). ZymoFecal (development, Nanomotif 1.3.0 motifs,
+calibration seed 1, one full-size run of the decisions this version keeps, at commit 778cd34): flags at 10x and above
+88 -> 94, inclusions 367 -> 347 (0.12.0 also made calls on contigs of 1-5 kb), Hi-C at 10x and above flags 7 right /
+1 wrong / 1 missed in both, inclusions agreeing 26 of 28 -> 24 of 26 judged; main-process peak memory 17.9 -> 21.1
+GiB (the scoring step reads every contig's row for the unbinned-genome model).
+
+Monoculture training suite (`benchmarks/results.tsv`, mono_train_1..6 with their standard motif tables, snapshot of
+c4bed0b, private site caches; development): contaminants found 94.81% -> 98.40%, flag precision 100% in both,
+contigs put back 89.55% -> 87.18%, wrongly placed 2.0 -> 0.83 per scenario, completeness after 98.33% -> 94.26%,
+contamination after 0.42% -> 1.84% (0.12.0rc1 row, same code as 0.12.0). The suite's recall and precision leave out
+contigs without a call, and there are more of them now (its pileups are thinned to 3-60x); its bin quality counts
+every contig, and a contig without a call stays where the binner put it.
+
+**The evidence fix changes statuses, not calls.** On the 30 communities 704 statuses change (582 contigs
+`no_methylation_evidence` -> `unbinned`, 122 `kept` -> `no_methylation_evidence`); the flag, inclusion and
+refined-bin files are byte-identical in 30 of 30. It adds about 200 s to the evidence step on a sample of ZymoFecal's
+size (105 -> 308 s, one full-size run each; that step runs on one thread).
+
+**Reports and warnings add outputs and change no call** (placement warnings, context of flags and inclusions,
+calibration check, checks of the caller fit).
+
+**Open point.** The default cut-offs of the placement warnings (coverage 3-fold, GC |z| > 4, k-mer ratio 1.5) were
+chosen with six real community samples with Hi-C in view. The user has not yet ruled on them.
+
+### Known limitations
+- Wrong placements that remain go into bins with no methylation of their own (empty or missing motif tables), from
+  contigs with no methylated motif group in the table: 15 on the 30 realistic communities, in 3 source-genome / bin
+  pairs. The development benchmark holds too few such pairs to show a fix.
+- The temperature is fitted with the calibration's own model of a genome without a bin (the community draw, at an
+  unknown share of 0.1), not with the model and share the decisions use; `calibration_check.tsv` reports the
+  calibration at the decisions' settings (see `docs/outputs.md`).
+- The evidence step is about 200 s slower on a sample of ZymoFecal's size (above).
+- Site caches written by 0.12.0 or earlier hold `--strand-sites sum` sites and are rebuilt at the default (see
+  Changed).
+
+### Added
+- **Calibration where calls are made, per run** (contig-model review 2026-11-27, item 4). New
+  `calibration/calibration_check.tsv` and one log line per test: the calibration pieces whose top probability lies in
+  [0.9, 0.999), at the temperature, unknown share and unknown-genome model of the decisions, by test (A: bin present;
+  B: bin removed, the pieces of the temperature fit; B_all: bin removed, every piece, look-alike bins included) and
+  piece length: observed and expected errors, their ratio with a 95% interval over resamples of whole bins, and the
+  three bins with most errors. The pieces now carry their state terms so that their unknown can be the deployed one.
+  Report only.
+- **Context of flags and inclusions** (contig-model review 2026-11-27, item 8). With the placement warnings,
+  `contig_decisions.tsv` gains `context_bin`, `coverage_ratio`, `gc_difference`, `host_motifs_methylated`,
+  `host_motifs_unmethylated` and `host_motifs_no_sites`, for flagged and moved contigs against their own bin and
+  for inclusions against the bin they go into, the contig left out of the bin's numbers. Reported only;
+  `--no-warnings` leaves them out.
+- **`--strand-sites groups`** (now the default; see "Changed"). The two strands of an occurrence are summed only when
+  their bases are sites of the same motif groups; otherwise each strand is its own site. It removes the half-sites
+  that `sum` makes when one strand's base is also another motif's site (they read about 0.5 in a genome that
+  methylates only one of the motifs). Ordinary palindromes and complement pairs stay summed. Measured on 40
+  development isolates: methylated 6mA two-strand sites with one own strand 14,763 -> 0, mid-range share of N-motifs
+  (GANTC out) 26.8 -> 1.4 points above the other motifs; simple-scorer errors 91 -> 93 of 2,385 pieces.
+- **Checks of the caller fit** (site model review, 2026-11-27). The fit of the caller model now warns in the log,
+  one line per kind naming the motif groups: an optimiser that did not report convergence (its result is used as
+  before: the best of its starting points), a methylated component with a mean below 0.6, a concentration at its
+  bound, and a methylated component that rests on a single labelled bin. `detection_model.tsv` gains `omega` (the
+  fitted share of methylated sites in the bins labelled methylated, empty when the component is the modification
+  type's) and `meth_bins` (the number of bins labelled methylated). Nothing else changes: on the example data and
+  the 30 realistic development communities every other output file is byte-identical to the code before, and the
+  old columns of `detection_model.tsv` are identical. How often the warnings fire there (development): no
+  convergence 4 fits in 4 of 30 communities; methylated mean below 0.6 15 groups in 13; concentration at a bound 0;
+  one labelled methylated bin 1,195 groups in 30 (a motif methylated by one genome is the usual case in those
+  communities).
+- **Placement warnings in `contig_decisions.tsv`** (user, 2026-11-27: "Add a warnings cokumns and put all warnings
+  there. Also use the kmer as a warning. Report the magnitude of the divergence"). For every placement (inclusion or
+  move), measured against the bin the contig is placed into: `coverage_fold` (the contig's coverage over the bin's
+  length-weighted mean coverage, from its contigs as given), `gc_z` (the contig's GC against 200 windows of its
+  length from the bin) and `kmer_distance_ratio` (tetranucleotide distance over the 99th percentile of the same
+  windows' distances; contigs of 100 kb and more through their 50 kb windows; empty when the bin cannot hold 20
+  disjoint windows). Column `warnings`: `coverage` at 3x either way, `gc` at |z| > 4, `kmer` at ratio 1.5, written
+  as `coverage=3.4x_above_bin;gc=+5.2sd;kmer=1.8x_bin_range` (cut-offs: `--warn-coverage-fold`, `--warn-gc-z`,
+  `--warn-kmer-ratio`; window cap `--warn-max-window`). On by default; they block nothing and change no decision.
+  `--no-warnings` leaves the four columns out, and the output is then byte-identical to a run without this change.
+  A k-mer check that blocked placements (`--kmer-check`, never released) became the `kmer` warning; its options, the
+  status `kmer_mismatch` and the label `dropped_kmer_mismatch` are gone. Measured (development, 30 realistic
+  communities): decisions identical with the warnings on and off in 30 of 30, and identical to the code before; 35
+  of 913 right placements (3.8%; 30 of them plasmid or virus pieces, mostly by coverage, since every genome there is
+  thinned to one coverage) and 8 of 13 wrong ones warned; cost 21 s in all (2%), memory unchanged. Six real
+  community samples with Hi-C (previously run; exploratory): 56 of 407 placements warned (13.8%; coverage 6.4%, GC
+  7.1%, k-mer 2.9%); Hi-C agreed with 30 of the 32 warned placements it could judge and with all 242 unwarned ones;
+  the two it disagreed with carry the GC and k-mer warnings.
+
+### Performance
+- **Scoring in batches under the unbinned prior** (memory regression of 0.13.0, design note
+  `memory_regression_0.13.0_2026-11-28.md`, option 1). `--unknown-prior unbinned` switched batched scoring off: the
+  whole contig table was read and a second full copy (every contig's marginal rows, `Lp`) was built and kept to the
+  end of the run, though only the unbinned prior (one row at a time) and the leave-one-out scores (binned contigs)
+  read it. Now the unbinned prior's per-row terms are computed in each batch and only the binned contigs' rows are
+  kept. The arithmetic of every row is unchanged: the community terms of a large table are BLAS products over all
+  contigs at once, whose last bits depend on how BLAS splits the rows over its threads, so the batches write their
+  marginal rows to a temporary file in the temp folder (group by group) and those products still run over all
+  contigs; the temp folder needs about one more contig-table size during the scores step (if it cannot be written
+  the old path runs). Tables of at most 8,192 contigs are scored at once as before. Output files byte-identical:
+  tests for batch sizes 2,048/4,096 (model) and 16/32/48 (pipeline, one and three workers) against the old path.
+- **Contig coverage taken part by part** (same design note, option 2). The median reads per motif site of every
+  contig ran as one query over all site-cache parts, which under `--strand-sites groups` also read the half column
+  (about 26 bytes per site: the coverage ridge of every large sample). Now each part is read alone and the sites of
+  a contig split across parts are collected and its median taken at the end (`contig_coverage`): the same median,
+  the half rule `n * (1 + half)` included. Output files byte-identical; test with contigs split across parts.
+- **Reverse evidence on threads** (same design note, option 3). The reverse direction of the expected evidence
+  (the unknown over the best bin, for every unbinned contig) took its log-sums along the grid on one thread. They now
+  run on the evidence step's threads, row by row; the batches and the marginal products are unchanged, so the values
+  are the same bits for any thread count (test against the one-thread loop). It is still computed for every
+  unbinned contig: restricting it to contigs above the estimate gate would be faster but would write NaN evidence
+  for the others (an option for the user, not taken).
+- **Measured, the three changes above together** (ZymoFecal, development, Nanomotif 1.3.0 motifs, seed 1,
+  calibration seed 1, 12 workers, warm site cache; one run of 4b119e0 against the stored run of 851b3c7; shared,
+  loaded machine (1-minute load 2.9 at the start against 1.2), so the times are not speed evidence): all 14 output files and the calibration folder
+  byte-identical (`params.json` differs only in run-specific entries). Main-process peak 21.09 -> 18.41 GiB, now set
+  by the calibration stage (17.9 / 18.2 GiB sampled in both runs, unchanged code). By stage, main-process peak
+  (sampled): coverage median 19.97 -> 6.34 GiB, scores 20.67 -> 14.23, evidence 20.93 -> 16.79. Summed anonymous
+  memory peak 26.12 -> 26.01 GiB (the unit tables, unchanged); cgroup peak 33.7 -> 29.4 GiB. Time: evidence step
+  339 -> 225 s; scores + unbinned prior + leave-one-out 174 -> 215 s (the temporary file); calibration, which did
+  not change, took 256 -> 328 s on the busier machine; wall 1,133 -> 1,139 s. 30 realistic development
+  communities: all 810 output files byte-identical to 851b3c7 after each of the three commits.
+- **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
+  one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
+  pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and
+  the Python pass now write the same site-cache part files byte for byte: same rows, the rows of one position in
+  site-id order in both (the Python pass wrote them in a hash order, so even under `sum` the files differed from the
+  reader's while holding the same rows), and the same cut into part files (the reader ends its batches where the
+  Python pass flushes after a text block). Cache format and key unchanged: existing caches stay valid. Measured
+  (development; snapshot of 39c3705 with kernels built from it; one run each on a shared machine, not speed
+  evidence):
+  - realistic community s1 (1.6 GB pileup, 4 workers): pileup pass 19.9 s -> 5.9 s; largest process 1.86 -> 0.24
+    GB, all processes 2.38 -> 0.66 GB; 16 of 16 part files byte-identical between the two; a full run gives all 24
+    output files byte-identical to the stored Python-pass run.
+  - ZymoFecal (39 GB BGZF pileup, 12 workers, cold; two runs): pileup pass 19.1 -> 6.0 and 5.9 min, whole run 40.2
+    -> 27.3 and 24.4 min. All 24 output files byte-identical to the stored Python-pass run in both (p_unknown,
+    temperature and tau identical); same 833,024,450 sites, 170,972,813 of them half. Memory (per-process samplers,
+    second run against the Python-pass run): process memory does not go up. Summed anonymous memory of all processes
+    peaks at 27.4 GiB in both, in the unit tables after the pass; inside the pass it is 10.9 GiB, against 20.5 GiB
+    for the Python pass. Main-process high-water mark 21.0 GiB (21.3), largest worker 3.0 GiB (3.6; 1.6 GiB in the
+    pass). The cgroup peak rises 35.8 -> 41.9 GiB (44.0 in the first run), and the rise is page cache only: inside
+    the pass the cgroup holds 33.8 GiB of file pages and 7.6 GiB anon, against 19.1 and 16.5 GiB at the Python
+    pass's peak. The faster reader takes the pileup in sooner than the kernel reclaims its pages. Page cache is
+    reclaimable and gives way under a memory cap.
+  - Test community: pass 1.4 s -> 1.2 s, part file identical.
+- A test helper (`kernels_reference.compare_range`) compared the compiled reader with itself: `_run_range` takes the
+  reader whenever it can. It now switches the reader off for the Python side.
+
+### Changed
+- **Expected evidence against the unknown the posteriors use** (fix, contig-model review 2026-11-27). E
+  (`expected_evidence`) was measured against the bins' community draw while, since `--unknown-prior unbinned`, the
+  posteriors use the unbinned-genome model; it is now measured against that model. For unbinned contigs E at the best
+  bin describes that bin, not the contig: the reverse direction (the unknown over the best bin, had the sites come
+  from the unknown genome; the expectation is taken over the unknown's two states per group, unmethylated and
+  methylated, weighted by its methylated share, not at its mean level, which lies between the states) is added as
+  `expected_evidence_reverse`, and an unbinned contig is
+  `no_methylation_evidence` only when both are below `--min-evidence`. Only `kept` / `unbinned` statuses can change;
+  no flag, move, inclusion or estimate depends on it. Measured (development, 30 realistic communities, calibration
+  seed 1): decision files byte-identical 30 of 30; 704 statuses change, all on contigs of at least 10x and 5 kb: 578
+  contigs of genomes without a bin and 4 missing contigs `no_methylation_evidence` -> `unbinned`, 121 members and 1
+  contaminant `kept` -> `no_methylation_evidence` (their bin cannot be told from the unbinned-genome model). E2
+  413/418 -> 413/417, E3 675/785 -> 675/789 (denominators only). ZymoFecal: evidence step 105 -> 308 s.
+- **Behaviour change that changes results: `--strand-sites groups` is the default (no half-sites)** (user ruling of
+  2026-11-27, "1. Yes" to "Make 'no half-sites' the default?"). Up to 0.12.0 the two strands of every occurrence of a
+  palindrome or complement pair were summed (`sum`); now they are summed only when both strands' bases are sites of
+  the same motif groups (`groups`, above). `--strand-sites sum` gives the old sites and decisions exactly (a test
+  checks it against the snapshot recorded before the change). Measured (development; snapshot of 9c55c5e with the
+  kernels of the 0.12.0 wheel, `--seed 1`, pass criteria written first): on the 30 realistic development communities
+  flag precision and recall are unchanged (413/420, 413/418), put-back recall 653 -> 675 of 785 (83.2% -> 86.0%),
+  placement precision 913/926 -> 939/954 (98.6% -> 98.4%: wrong placements 13 -> 15, whole binless genomes in both
+  arms). One pre-written criterion, "placement precision not lower", was missed by two contigs; the user made the
+  mode the default with that known. ZymoFecal: 11.4% of the `sum` sites were summed across two motif groups and are
+  now split; flags 88 -> 94, inclusions 314 -> 347, agreement with Hi-C at 10x and above unchanged for flags (7 right,
+  1 wrong, 1 missed) and inclusions agreeing 23 of 25 -> 24 of 26.
+  - **Site caches.** The cache key names the strand rule whenever it is not `sum`, so a cache written by 0.12.0 or
+    earlier is never reused for `groups`: a run at the default rebuilds it in place (overwriting its sites), and the
+    log and `epirefine cache check` say "inputs differ (strand_sites); the cache holds --strand-sites sum sites (the
+    default up to 0.12.0): give --strand-sites sum to reuse it". A rerun of a `params.json` that records no strand
+    rule (before 0.11.1) uses `sum`.
+  - Tests: the golden snapshot is regenerated: no decision changes on the synthetic test community (status, new bin
+    and best alternative identical for all 56 contigs; 48 rows change probabilities by up to 0.05, tau of one motif
+    group inf -> 30), because `groups` splits 1,038 of its 38,595 occurrences (2.7%). The old snapshot is kept as
+    `tests/data/golden_sum_*` and the 0.12.0 pins (option E, the relatives switch) run with `--strand-sites sum`.
+- **Breaking (behaviour): calls only for contigs of at least 10x and 5 kb by default** (user decision of
+  2026-11-26: the tool evaluates the contigs the benchmarks report on). `--min-contig-coverage` is now 10 (was 5) and
+  `--min-contig-length` 5000 (was 1000); contigs below get no call (`low_coverage`, `too_short`) and stay where the
+  binner put them. Fewer contigs get a call: on the 30 realistic development communities 3,261 of 17,877 judged
+  contigs (287.8 Mb) lose their call, among them 116 flags (80 contaminant, 36 moved) and 75 inclusions; the contigs
+  judged fall from 87.4% to 71.4% (95.1% -> 82.8% of the sequence). Coverage is the contig's own coverage in the
+  sample run (median valid calls per motif site), as before.
+- New `--estimate-min-coverage` and `--estimate-min-length` (default 5 and 1000, or the call gate if lower): which
+  contigs the model learns from (calibration pieces, unbinned-genome prior, unknown share, contamination rate,
+  regional weights). Up to now one gate did both; the split keeps every estimate unchanged when the call gate is
+  raised: on the 30 realistic development communities the unknown share, contamination rate, temperature, tau, the
+  unbinned-genome prior and the calibration tables are identical to the run with the old gates, and every contig of
+  at least 10x and 5 kb gets the same call. `--min-contig-coverage 5 --min-contig-length 1000` reproduces the old
+  behaviour byte for byte. `params.json` records `estimate_min_coverage`, `estimate_min_length` and
+  `estimate_gate_used`; `p_contaminant` is empty for contigs without a call.
+- **Method: a genome without a bin carries the motifs as often as the unbinned contigs do (`--unknown-prior unbinned`
+  is the new default).** Up to 0.12.0 "a genome without a bin" was a random draw at the motif rates of the bins. Its
+  own motifs are mostly not in the motif table (Nanomotif sees only the bins), so its contigs look unmethylated at the
+  listed motifs and fit a bin with no or few motifs better than the draw: they were placed into that bin, and the
+  share of unknown genomes was underestimated. Now the draw's rate per motif group is estimated from the unbinned
+  contigs that get a decision (5 pseudo-contigs at the bins' rate, `--unknown-prior-strength`). The old model stays
+  available as `--unknown-prior bins`. Not changed: flags (identical on the development communities measured so
+  far), the calibration and its temperature (the change acts after the calibration; the calibration pieces are still
+  scored with the bins' rates), the calibration guard, the 0.95 inclusion threshold for bins without detected
+  methylation. `unbinned_prior.tsv` is now written on every run (not with `bins`); `params.json` records
+  `unknown_prior`. Memory: the scoring step now reads every contig's row of the contig table (the path that
+  `--unknown-prior unbinned` always used); the ZymoFecal peak is reported with the benchmark rows.
+- Benchmark effect of this change alone (development data; 30 realistic communities, calibration seed 1, scorer of
+  the rules D125-D127, contigs of at least 10x and 5 kb; e478ac7 against 0.12.0): flags unchanged (413/420, 413/418),
+  placement precision 1,009/1,443 -> 913/926 (69.9% -> 98.6%; wrong placements 434 -> 13), put-back recall 725/785 ->
+  653/785 (92.4% -> 83.2%), most of the loss in bins with little methylation. ZymoFecal at calibration seed 1
+  (development): see the top of this section.
+- Tests: the golden snapshot is regenerated for the new default (no label changes on the synthetic community;
+  probabilities move by up to 0.004, `p_unknown` 0.4176 -> 0.4171); the pin of option E on the sister community
+  (`tests/data/sisters_e_*`) is now checked on a run with `--unknown-prior bins`, the prior it was written with.
+
 ## 0.12.0 (2026-11-14): Breaking: one unknown-genome model by default (option E), options that lost removed; compiled kernels in the wheels
 
 **Breaking.** The default model changed (the unknown-model switch is gone: option E, see Changed) and the options

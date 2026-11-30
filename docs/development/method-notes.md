@@ -133,10 +133,15 @@ A motif is matched on both strands of every contig. An occurrence on the forward
 position $p$ gives a record at $(s + p, +)$; an occurrence of the reverse complement at $s$, of length $\ell$, gives a
 record at $(s + \ell - 1 - p, -)$. A record is joined to pileup rows of its own modification code only.
 
-The unit of evidence is a **site**. With the default `--strand-sites sum`, the two records of one occurrence of a
+The unit of evidence is a **site**. With `--strand-sites sum` (the default up to 0.12.0), the two records of one occurrence of a
 palindrome (GATC), or of a motif listed with its reverse complement of the same modification type
 (`--complement-pairs sequence`, for example a Type I bipartite pair), form one two-strand site; other motifs give
-single-strand sites. For site $i$ with matched rows $r$,
+single-strand sites. With `--strand-sites groups` (the default since 0.13) an occurrence is summed only when the bases of its two strands
+are sites of the same motif groups (before the most-specific rule gives each base one group); otherwise each strand
+is its own site. This keeps ordinary palindromes and complement pairs summed and splits the occurrences where one
+strand is also another motif's site (a bipartite motif whose adenine on one strand is a GATC adenine): summed, such
+a site reads about 0.5 in a genome that methylates only the other motif (a half-site). For site $i$ with matched
+rows $r$,
 
 $$
 n_i = \sum_r N_{\text{valid},r}, \qquad k_i = \sum_r N_{\text{mod},r} .
@@ -158,14 +163,19 @@ fewest records in the sample (`--shared-sites sample`), and within the group to 
 Each read count therefore enters one site of one group, and a methyltransferase that methylates one motif is not
 seen again through an overlapping motif of another group.
 
-### 3.4 Coverage, length and "5x"
+### 3.4 Coverage, length and the two gates
 
 A contig's coverage $\text{cov}_u$ is the median of $n_i$ over all its sites (all groups, before the noise filter;
 0 without sites). Because $n_i$ sums both strands at two-strand sites, $\text{cov}_u$ counts valid calls per site,
 not read depth: at a read depth $D$ a palindromic site has $n \approx D$ and a single-strand site $n \approx D/2$ (fewer
-where modkit filtered calls), and the median mixes the two. "5x", the default `--min-contig-coverage`, means
-$\text{cov}_u \ge 5$ in this sense. With `--strand-sites auto`, sites stored as single strands are counted double
-here. Contigs below the coverage cut-off, or shorter than `--min-contig-length` (1,000 bp), get no call (§8.2).
+where modkit filtered calls), and the median mixes the two. "10x", the default `--min-contig-coverage`, means
+$\text{cov}_u \ge 10$ in this sense. With `--strand-sites auto` or `groups`, sites stored as single strands are counted
+double here. Two gates use $\text{cov}_u$ and length (since 0.13; one gate of 5x and 1 kb did both up to 0.12). The **call
+gate** (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp): contigs below it get no call (§8.2). The
+**estimate gate** (`--estimate-min-coverage` 5, `--estimate-min-length` 1,000 bp; by default never above the call
+gate): contigs below it are left out of everything estimated from contigs (calibration pieces §7.1, $\hat p$ and
+$\hat\varepsilon$ §8.2, the unbinned-genome prior, the regional weights). Raising the call gate alone therefore
+changes no estimate. Bin profiles, the caller model and the noise filter never used either gate.
 
 ### 3.5 Noise filter and group weights
 
@@ -288,7 +298,22 @@ S^U_u = \sum_m \log \sum_g e^{L'_{umg}}\, \pi_{mg} .
 $$
 
 A contig whose methylation is unlike every bin, but plausible for a genome of this community, scores higher here
-than under any bin. This is the only unknown model used for decisions since 0.12 (§7.7). An alternative model, in
+than under any bin. This is the only unknown model used for decisions since 0.12 (§7.7).
+
+**Where $\pi$ comes from (`--unknown-prior`).** Up to 0.12.0 the draw used the bins' own spread, $\pi_{m\cdot}$
+estimated from the bins (`bins`). Since the version after 0.12.0 the default is `unbinned`: per group, the state
+probabilities of the draw are re-estimated from the unbinned contigs that get a decision (an EM over their marginal
+group terms, with `--unknown-prior-strength` = 5 pseudo-contigs at the bins' frequency; `model.unbinned_state_frequencies`).
+Reason (development data, `proposals/2026-11-25/unknown_share_diagnosis.md`): Nanomotif finds motifs on the bins, so
+an unbinned genome's own motifs are mostly not in the table. At the listed motifs it looks unmethylated, or carries
+only a motif one bin also has. Under the bins' rates every absent listed motif then adds a little evidence for a bin
+that lacks it too, so a methylation-poor bin absorbs the genome's contigs, and the EM share of unknown genomes falls
+far below the truth (median 0.30 against 0.82 in nine of thirty development communities). With the rates from the
+unbinned contigs an absent motif is common among the unknown genomes and costs nothing. The calibration pieces are
+still scored with the bins' rates (the change acts after the calibration: the temperature is unchanged), and the
+unknown share is estimated on the rescored $S^U$. Cost: missing contigs of bins with little methylation, which were
+placed only on the absence of the other bins' motifs, are put back less often. A genome without a bin whose listed
+methylation copies a bin's is still placed into that bin (known limitation). An alternative model, in
 which an unknown genome can also be an unbinned *relative* of a bin (each group's level taken from that bin with
 probability $1 - \eta$ and from the community otherwise, mixed with the community draw at weight $\lambda$), is
 fitted during calibration only to compute the relatives statistic (§7.7).
@@ -346,7 +371,7 @@ partly methylated. Each group is then fitted the same way by maximum *a posterio
 deviation 2) on $(\operatorname{logit} 2\mu_0, \log\kappa_0)$ and $(\operatorname{logit}(2\mu_1 - 1), \log\kappa_1)$
 centred on its modification type's fit. A group without unmethylated (methylated) pairs takes its type's component;
 a type without labelled pairs of one kind uses fixed values ($\mu_0 = 0.05, \kappa_0 = 10$; $\mu_1 = 0.85,
-\kappa_1 = 10$). Fits use L-BFGS-B from several starting points. Unbinned contigs do not enter the fit.
+\kappa_1 = 10$). Fits use L-BFGS-B from several starting points; the best is used. The fits are checked but not changed: the log warns, naming the groups, when the optimiser does not report convergence, when a methylated component's mean is below 0.6, when a concentration ends at its bound (0.3 or $10^4$) and when a group's methylated component rests on a single labelled bin. Unbinned contigs do not enter the fit.
 `detection_model.tsv` reports the fit; its `pi1` is the share of labelled sites that come from methylated bins.
 
 (Earlier versions fitted the caller model as a two-component mixture on all sites of the sample. When few of many bins
@@ -400,7 +425,7 @@ their bin is known.
 
 ### 7.1 Pieces
 
-From binned contigs with $\text{cov}_u \ge$ `--min-contig-coverage`, pieces of six lengths (`--frag-lengths`: 2, 5,
+From binned contigs with $\text{cov}_u \ge$ `--estimate-min-coverage` (5), pieces of six lengths (`--frag-lengths`: 2, 5,
 10, 20, 50 and 100 kb) are cut. Tiles of one length lie on a fixed grid along each contig and do not overlap. For
 each bin and length, up to $\max(1, \min(30, \operatorname{round}(6000 / (\ell H))))$ tiles are drawn without
 replacement ($\ell$ the number of lengths; `--frags-per-bin` 30, `--frag-budget` 6000; seeded by
@@ -490,8 +515,8 @@ sample-specific picture of how short a contig can be and still be placed reliabl
 The calibration is the one of §7.1-7.4 (that of 0.10), with one change since 0.11.1, `bin-parsimony`: the relatives
 test takes its standard error from a bootstrap over bins (400 replicates resampling whole source bins) instead of
 over single pieces. The evidence for relatives comes from sibling pairs of bins, and a few bins hold most of it
-(ZymoFecal, Nanomotif 1.3.0 motifs, development: 5 of 213 bins held 44% of the test-B gain), so pieces are not
-independent: the gain 0.142 is 2.9 SE over pieces but 1.8 SE over bins, and the relatives model that the per-piece SE
+(ZymoFecal, Nanomotif 1.3.0 motifs, development: 5 of 213 bins held 44% of the test-B gain). Pieces are therefore not
+independent: the gain 0.142 is 2.9 SE over pieces but 1.8 SE over bins. The relatives model that the per-piece SE
 let the test select sent $p_\text{unknown}$ to 1 (no inclusions). On the simulated look-alikes, where every bin has an
 unbinned sibling, the gain stays at 5 SE over bins (development). Since 0.12 the unknown model is no longer chosen
 (§7.7): `bin-parsimony` is built in and only sets how the relatives statistic's standard error is computed; it
@@ -545,9 +570,9 @@ since `bin-parsimony`). That choice is removed. Every run now:
 4. makes the decisions (§8) with that $\hat p$ at the calibrated $T$;
 5. runs the methylation-evidence check after the decisions, at the same $T$ (§8.5).
 
-**Why.** The choice sat on a knife edge: on ZymoFecal (Nanomotif 1.3.0 motifs, development) the statistic was 0.4 to
-1.9 SE on five sets of calibration pieces, and on three tuning sets the switch chose relatives in 20%, 13.5% and
-2.5% of 200 resamples of the calibration bins; every replayable flip ended with no or almost no inclusion (the
+**Why.** The choice sat on a knife edge. On ZymoFecal (Nanomotif 1.3.0 motifs, development) the statistic was 0.4 to
+1.9 SE on five sets of calibration pieces. On three tuning sets the switch chose relatives in 20%, 13.5% and
+2.5% of 200 resamples of the calibration bins. Every replayable flip ended with no or almost no inclusion (the
 relatives model absorbs the unbinned contigs, $\hat p \to 1$). With the switch removed and the share at $T = 1$,
 200 of 200 resamples kept the outcome on each set (dev log D61-D63; development data).
 
@@ -591,7 +616,7 @@ not separate: from a single calibration piece the fit usually lands at the never
 are right (stress set 2, development: tens of runs, flag precision 100%), so a guard on few pieces would remove
 correct calls. The three stress runs at the cap made no call under option E anyway (the contamination rate falls to
 0 at $T = 20$, and every contig has evidence / $T$ below 3; $\hat p$, which option E estimates at $T = 1$ and so
-does not depend on the calibrated temperature (§7.7), was 0 on those runs); the guard makes this explicit and
+does not depend on the calibrated temperature (§7.7), was 0 on those runs). The guard makes this explicit and
 guarantees it on data where some calls would survive $T = 20$. A fixed fallback temperature was rejected: $T = 1$
 on one of those runs placed 25 contigs, one wrongly, where the calibration had found the scores untrustworthy.
 
@@ -616,10 +641,12 @@ decisions below use their own priors.
 
 ### 8.2 Decidable and testable contigs
 
-Calls are made only for **decidable** contigs: $\text{cov}_u \ge$ `--min-contig-coverage` (5, §3.4) and length at
-least `--min-contig-length` (1,000 bp). Others get no call (`low_coverage`, `too_short`) and do not enter $\hat p$ or
-$\hat\varepsilon$. A binned contig is **testable** when it is decidable, has at least one motif site and is not the
-sole contig of its bin.
+A contig is **decidable** when it passes the estimate gate: $\text{cov}_u \ge$ `--estimate-min-coverage` (5, §3.4)
+and length at least `--estimate-min-length` (1,000 bp). Only decidable contigs enter $\hat p$ and $\hat\varepsilon$.
+Calls are made only for decidable contigs that also pass the call gate: $\text{cov}_u \ge$ `--min-contig-coverage`
+(10) and length at least `--min-contig-length` (5,000 bp). Others get no call (`low_coverage`, `too_short`) and no
+reported P(foreign). A binned contig is **testable** when it is decidable, has at least one motif site and is not
+the sole contig of its bin.
 
 ### 8.3 Flags
 
@@ -676,10 +703,22 @@ E_u = \frac{1}{\hat T}\Big(\sum_m \log\sum_g e^{\bar L'_{umg}}\, p_{\hat b_u m g
 $$
 
 (`expected_evidence`). It uses only site positions and read counts, not the observed modified counts, so it cannot
-be self-serving.
+be self-serving. $\pi$ is the unknown hypothesis the posteriors use: with `--unknown-prior unbinned` (the default)
+the profile of the unbinned-genome model, $\pi^U_{mg} = (1 - c_m)\, \pi^{<}_{mg} + c_m\, \pi^{\ge}_{mg}$ (the
+community prior's parts below and at or above 0.5, renormalised, weighted by the unbinned contigs' methylated share
+$c_m$; `FittedModel.unbinned_profile`), whose score is the run's unknown score; with `--unknown-prior bins` the
+community draw. (Up to 2026-11-27 it was always the community draw, a different alternative from the one the
+posteriors used.) For an unbinned contig $E_u$ describes the best bin, not the contig, so the reverse direction is
+also computed: $E^{\leftarrow}_u$, the expected log Bayes factor of the unknown over $\hat b_u$ had the sites come
+from the unknown genome (`expected_evidence_reverse`): per group, the Asimov table at the mean level of each of the
+unknown's two states (the parts of $\pi$ below and at or above 0.5), the group's log Bayes factor under each, weighted
+by $1 - c_m$ and $c_m$. (At the unknown's mean level, between the two states, both hypotheses explain the sites
+about equally badly; a first version used it and labelled 295 more orphan contigs `no_methylation_evidence` on the
+30 realistic development communities.)
 
-**The rule.** A contig whose call would be `kept` (binned) or `unbinned`, and whose $E_u$ is below `--min-evidence`
-(3) or undefined (no sites), gets **no call**: status `no_methylation_evidence`. Its staying in its bin, or staying
+**The rule.** A contig whose call would be `kept` (binned) or `unbinned`, and whose $E_u$ (for an unbinned contig:
+both $E_u$ and $E^{\leftarrow}_u$) is below `--min-evidence` (3) or undefined (no sites), gets **no call**: status
+`no_methylation_evidence`. Its staying in its bin, or staying
 unbinned, is not supported by methylation, and the status says so instead of reporting a decision.
 
 **What a no call means, and what it does not.** The status is written last, after the flags, moves and inclusions
@@ -911,7 +950,8 @@ The pipeline streams the pileup once into a site cache and never holds all motif
 | flag | `--contamination-threshold`, `--min-methylome-difference` | 0.5, 0.4 | chosen on development data |
 | inclusion | `--include-threshold`, `--include-threshold-unmethylated` | 0.9, 0.95 | chosen on development data |
 | redundancy | `--max-redundancy` | 0.3 | chosen on development data |
-| no call | `--min-evidence`, `--min-contig-coverage`, `--min-contig-length` | 3, 5, 1,000 bp | chosen on development data |
+| no call | `--min-evidence`, `--min-contig-coverage`, `--min-contig-length` | 3, 10, 5,000 bp | 3: chosen on development data; 10x and 5 kb: user choice (2026-11-26), the reporting gate of the benchmarks |
+| estimates | `--estimate-min-coverage`, `--estimate-min-length` | 5, 1,000 bp | the gate of 0.12, chosen on development data |
 | regional switch | — | 0.05 per chunk | fixed |
 | evidence $n$ cap | — | 500 | fixed |
 | guard | — | temperature at the grid cap (20) | fixed (§7.8) |

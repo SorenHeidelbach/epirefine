@@ -1,10 +1,11 @@
 # Options
 
-All options of `epirefine run` (version 0.12.0), grouped by what they control, then `epirefine cache` and
+All options of `epirefine run` (version 0.13.0), grouped by what they control, then `epirefine cache` and
 `epirefine rerun`. The defaults were chosen during development, on
 monoculture benchmarks with known truth and on one fecal sample with Hi-C (ZymoFecal). Several thresholds (the 0.4
-methylome difference, the 0.9 inclusion threshold, the 5x coverage cut-off) were set on that fecal sample, so its Hi-C
-agreement is not an independent check of them. Most users only set the inputs, `--out` and `--workers`.
+methylome difference, the 0.9 inclusion threshold, the 5x estimate gate) were set on that fecal sample, so its Hi-C
+agreement is not an independent check of them. The call gate (5 kb, 10x) is a user choice of 2026-11-26: calls only
+where the evaluations report them. Most users only set the inputs, `--out` and `--workers`.
 
 [Inputs and output](#inputs-and-output) · [Decisions](#decisions) · [What gets judged](#what-gets-judged) ·
 [Motifs](#motifs) · [Long contigs](#long-contigs) · [Model and calibration](#model-and-calibration) ·
@@ -32,15 +33,22 @@ agreement is not an independent check of them. Most users only set the inputs, `
 | `--include-threshold` | 0.9 | Include an unbinned contig into a bin (or move a flagged one) when that bin's probability is at least this. | Raise it for fewer, safer inclusions. |
 | `--include-threshold-unmethylated` | 0.95 | The same for bins without detected methylation, which any contig whose own motifs are not in the motif list matches. | Rarely. |
 | `--max-redundancy` | 0.3 | Don't include a contig when this share of its 21-mers is already in the bin (an assembly duplicate). 1 turns the check off. | Raise it if you want duplicated sequence included. |
+| `--no-warnings` | warnings on | Leave out the placement warnings: `contig_decisions.tsv` then has no columns `coverage_fold`, `gc_z`, `kmer_distance_ratio` and `warnings`, nor the context of flags and inclusions (`context_bin`, `coverage_ratio`, `gc_difference`, `host_motifs_*`). Neither ever changes a decision ([outputs](outputs.md#placement-warnings)). | When you do not want the extra columns. |
+| `--warn-coverage-fold` | 3 | Warn when a placed contig's coverage is at least this many times above or below the length-weighted mean of the bin it is placed into. | Raise it if multi-copy plasmids crowd the warnings. |
+| `--warn-gc-z` | 4 | Warn when a placed contig's GC is more than this many standard deviations from 200 windows of its length from the bin. | |
+| `--warn-kmer-ratio` | 1.5 | Warn when a placed contig's tetranucleotide distance to the bin is at least this multiple of the 99th percentile of the same windows' distances (1 = the edge of the bin's own range). | |
+| `--warn-max-window` | 50000 | Longest window (bp) for the GC and k-mer warnings. A contig shorter than twice this is compared whole, against bin windows of its own length; a longer one through its windows of this length (the median). | |
 | `--p-unknown` | estimated | Prior probability that an unbinned contig's genome has no bin. Estimated from the unbinned contigs by default. | Set it when you know how complete the binning is. |
 
 ## What gets judged
 
 | Option | Default | What it does |
 |---|---|---|
-| `--min-contig-coverage` | 5 | Contigs whose coverage (the median of the valid calls per motif site, both strands summed at sites of palindromic motifs; see [outputs.md](outputs.md#coverage-and-5x)) is below this get no decision (status `low_coverage`). On a fecal development sample, Hi-C confirmed about a quarter of the flags below 5x (12 of 46). 0 judges all. |
-| `--min-contig-length` | 1000 | Shorter contigs get no decision (status `too_short`). 0 judges all. |
-| `--min-evidence` | 3.0 | Contigs whose expected methylation evidence (in nats) is below this get status `no_methylation_evidence`: they carry too little methylation to tell bins apart. |
+| `--min-contig-coverage` | 10 | Call gate. Contigs whose coverage in this sample (the median of the valid calls per motif site, both strands summed at sites of palindromic motifs; see [outputs.md](outputs.md#coverage-and-the-two-gates)) is below this get no call (status `low_coverage`). Up to 0.12 the default was 5. On a fecal development sample, Hi-C confirmed about a quarter of the flags below 5x (12 of 46). 0 judges all. |
+| `--min-contig-length` | 5000 | Call gate. Shorter contigs get no call (status `too_short`). Up to 0.12 the default was 1000. 0 judges all. |
+| `--estimate-min-coverage` | 5 | Estimate gate. Which contigs feed the estimates made from single contigs: the calibration pieces (cut from binned contigs at this coverage), the unbinned-genome prior, the unknown share, the contamination rate, the regional model of long binned contigs. The bin profiles, the caller fit and the motif-group weights use every binned contig, whatever its coverage and length. Contigs between this and `--min-contig-coverage` are used by these estimates but get no call. Default: 5, or `--min-contig-coverage` if that is lower. |
+| `--estimate-min-length` | 1000 | Estimate gate for length (bp). Default: 1000, or `--min-contig-length` if that is lower. |
+| `--min-evidence` | 3.0 | A contig that would be `kept` (or stay `unbinned`) gets status `no_methylation_evidence` when its expected methylation evidence (nats, divided by the temperature) for its bin against the genome without a bin that the posteriors use is below this; for an unbinned contig, when both directions are below it. It means: its bin cannot be told from a genome without a bin, or it has too few sites. It is a label, not a sign of contamination: the contig stays in its bin, an unbinned one stays unbinned. Flags, moves and inclusions never read it, so a call with low evidence stays a call. |
 | `--min-cov` | 1 | Motif sites with fewer reads than this are ignored. |
 
 ## Motifs
@@ -51,7 +59,7 @@ agreement is not an independent check of them. Most users only set the inputs, `
 | `--group-sample-mb` | 50 | Mb of sequence sampled to measure the overlap between motifs. |
 | `--shared-sites` | `sample` | Which group gets a site that motifs of several groups match: the group with the fewest occurrences in the sampled sequence (`sample`), or the one whose motif is rarest in random sequence (`motif`; does not depend on the sample or the seed). |
 | `--complement-pairs` | `sequence` | A motif and its reverse complement in the motif list: one two-strand site per occurrence, paired by sequence (`sequence`); paired only when each has a single modified position (`position`; the same sites unless a sequence is listed with several modified positions); or kept as two motifs with single-strand sites (`separate`). |
-| `--strand-sites` | `sum` | Reads of the two strands at one occurrence of a palindrome or complement pair: summed into one site (`sum`); one site per strand (`split`); or summed unless the strands can differ, i.e. complement pairs and occurrences where one strand is also a site of another motif group (`auto`). |
+| `--strand-sites` | `groups` | Reads of the two strands at one occurrence of a palindrome or complement pair: summed into one site unless the bases of the two strands are sites of different sets of motif groups, then one site per strand (`groups`, the default since 0.13: no half-methylated sites where one strand's base is also another motif's site; ordinary palindromes and complement pairs stay summed); always summed (`sum`, the default up to 0.12.0); one site per strand (`split`); or summed unless the strands can differ, i.e. complement pairs and occurrences where one strand is also a site of another motif group (`auto`). The compiled pileup reader implements every rule. |
 | `--noise-max-off-share` | 1 | Call a motif group noise only when at most this share of the bins that measure it leave it unmethylated (1 = not used). |
 | `--no-motif-noise-filter` | off | Keep motif groups that look like basecaller noise (partly methylated on many contigs of many bins; see `motif_noise.tsv`). By default they are dropped. |
 | `--no-group-weights` | off | Count every motif group fully. By default, groups that can share sites and are methylated in the same bins share one weight, so variants of one enzyme don't vote several times (see `group_weights.tsv`). |
@@ -65,7 +73,7 @@ agreement is not an independent check of them. Most users only set the inputs, `
 
 ## Model and calibration
 
-EpiRefine calibrates its probabilities on pieces of the sample's own bins; these options override what it
+EpiRefine calibrates its probabilities on pieces of the sample's own bins. These options override what it
 estimates. Leave them unset unless you are testing the model.
 
 | Option | Default | What it does |
@@ -80,11 +88,11 @@ estimates. Leave them unset unless you are testing the model.
 | `--temperature-law` | `grid` | Experimental. `sites`: a temperature that grows smoothly with a contig's number of motif sites (log T = a + b log(sites / 1000), b between 0 and 1, T at least 1.082) instead of one temperature from the grid. |
 | `--evidence-temperature` | `median` | Experimental. With `--temperature-law sites`, `contig` divides each contig's methylation evidence by its own temperature instead of the median one. |
 | `--frag-lengths` | `2000,5000,10000,20000,50000,100000` | Lengths of the calibration pieces in bp, comma-separated. |
-| `--frag-budget` | 6000 | Total number of calibration pieces, spread over bins and lengths. |
+| `--frag-budget` | 6000 | A target, not a total: the pieces per bin and length are this divided by (number of bins x number of lengths), rounded, at least 1 and at most `--frags-per-bin`. With many bins the total is above it (one piece per bin and length at least); with few bins, or bins too short for the longer pieces, below it. |
 | `--frags-per-bin` | 30 | At most this many pieces per bin and length. |
 | `--contam-eps` | 0.05 | Prior share of foreign pieces in a bin when building its fingerprint (0 = trust every piece; the regional model for long contigs is then off too, and the log says so; must be below 1). |
-| `--unknown-prior` | `bins` | `unbinned`: a genome without a bin is assumed to carry each motif as often as the unbinned contigs do, not as often as the bins do. On development sets, far fewer contigs of genomes without a bin were placed into bins with no or one common motif (13 -> 0 and 233 -> 16 in two test sets), and fewer removed contigs were put back (training communities 89.3% -> 81.8%). Not tested on held-out data or a metagenome. |
-| `--unknown-prior-strength` | 5 | With `--unknown-prior unbinned`: pseudo-contigs at the bins' frequency (large values return to `bins`). |
+| `--unknown-prior` | `unbinned` | How often a genome without a bin is assumed to carry each motif: as often as the unbinned contigs do (`unbinned`, default since the version after 0.12.0), or as often as the bins do (`bins`, the default up to 0.12.0). With `bins`, a contig of an unbinned genome whose own motifs are not in the motif table fits a bin with no or few motifs better than it fits "a genome without a bin", and was placed there. On 15 development communities built from isolates, `unbinned` cut wrong placements of such contigs from 599 to 14 and put back fewer missing contigs (518 to 416 of 657; most of the loss in bins with little methylation); see the changelog. Not tested on held-out data. |
+| `--unknown-prior-strength` | 5 | With `--unknown-prior unbinned` (the default): pseudo-contigs at the bins' frequency added per motif group (large values return to `bins`). |
 | `--redundancy-order` | `independent` | `sequential`: inclusion candidates of a bin are compared with the bin plus the candidates already accepted (most probable first), so two unbinned copies of one sequence are not both included. |
 | `--regional-leave-out`, `--regional-withdraw`, `--regional-tempered` | `chunk`, `vs_foreign`, off | Variants of the regional model: `contig` scores a long contig's pieces against the bin without the whole contig; `largest` withdraws a flag as `mixed` only when mixed is the most probable of member / foreign / mixed. |
 | `--gate-leave-out`, `--gate-unweighted`, `--eps-gated` | `none`, off, off | Variants of the methylome-difference requirement: against the bin's 95% interval without the contig; contig intervals from unweighted sites; contamination rate from contigs that pass it. |
@@ -119,7 +127,10 @@ The cache is reused when its key matches: the assembly and the pileup (path, siz
 fingerprint of a few 1 MiB blocks at the start, middle and end of each file; small files are hashed whole), the
 motif list, the motif groups (which depend on `--seed`, `--group-sample-mb` and `--min-jaccard`) and the site
 rules `--shared-sites`, `--complement-pairs` and `--strand-sites`. `--calibration-seed` and every decision
-option leave it valid. Caches written before 0.12 have no fingerprint (format 1); they are reused on path, size and
+option leave it valid. A cache written by 0.12.0 or earlier holds `--strand-sites sum` sites. A run at the default
+`groups` rebuilds it in place, overwriting its sites (the log says "inputs differ (strand_sites)" and that
+`--strand-sites sum` would reuse it; `epirefine cache check` says the same beforehand).
+Caches written before 0.12 have no fingerprint (format 1). They are reused on path, size and
 time as before, and the log says so.
 
 ```bash
@@ -171,4 +182,10 @@ Also judge contigs at low coverage (decisions there are much less reliable):
 
 ```bash
 epirefine run ... --out lowcov --min-contig-coverage 2
+```
+
+The contig gates of 0.12 (calls from 5x and 1 kb, the same contigs used by the estimates as today):
+
+```bash
+epirefine run ... --out gates012 --min-contig-coverage 5 --min-contig-length 1000
 ```

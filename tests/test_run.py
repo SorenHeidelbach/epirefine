@@ -34,7 +34,8 @@ def test_params_json_is_valid_json_with_provenance(small_community, finished):
     assert p["version"] == epirefine.__version__ and p["seed"] == 7 and p["workers"] == 1 and p["finished"] is True
     assert p["include_threshold"] == 0.91 and p["contamination_threshold"] == 0.5
     for k in ("include_threshold_unmethylated", "min_methylome_difference", "max_redundancy", "min_evidence",
-              "min_contig_coverage", "min_contig_length", "motif_noise_filter", "group_weights", "regional_model",
+              "min_contig_coverage", "min_contig_length", "estimate_min_coverage", "estimate_min_length",
+              "estimate_gate_used", "motif_noise_filter", "group_weights", "regional_model",
               "do_calibrate", "frag_lengths", "frags_per_bin", "frag_budget", "allow_sharpening",
               "min_jaccard", "variation", "group_sample_bp", "p_unknown_given", "tau_given", "temperature_given",
               "start_time", "command_line", "peak_rss_gb", "elapsed_s"):
@@ -47,9 +48,9 @@ def test_params_json_is_valid_json_with_provenance(small_community, finished):
 
 def test_params_json_has_the_settings_of_a_run_that_did_not_finish(small_community, tmp_path):
     with pytest.raises(InputError):
-        run_community(small_community, tmp_path / "out", min_contig_coverage=1000.0)
+        run_community(small_community, tmp_path / "out", estimate_min_coverage=1000.0)
     p = _strict_json(tmp_path / "out" / "params.json")
-    assert p["finished"] is False and p["min_contig_coverage"] == 1000.0 and "version" in p
+    assert p["finished"] is False and p["estimate_min_coverage"] == 1000.0 and "version" in p
 
 
 def test_json_safe_writes_no_bare_nan_or_infinity(tmp_path):

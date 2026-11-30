@@ -408,7 +408,10 @@ class _Worker:
         # "split" = every record its own site; "auto" = summed unless the strands can differ for a known reason:
         # the occurrence belongs to a complement pair (two motifs, possibly two enzymes), or its two records are
         # matched by different numbers of groups (one strand is also another motif's site, e.g. the A of ATCGATC
-        # that Dam methylates on one strand only)
+        # that Dam methylates on one strand only); "groups" = summed unless the two strands' bases are sites of
+        # different sets of motif groups (before the most-specific rule picks one group per base): then one site per
+        # strand. A palindrome or complement pair whose strands are matched by the same groups stays summed; the
+        # ATCGAT case of "auto" is split (its GATC strand is also a GATC site), a Type I complement pair is not.
         self.strand_sites = cfg.get("strand_sites", "sum")
         canon = self.matcher.canon
         paired = np.bincount(canon, minlength=len(self.motifs)) > 1
@@ -446,6 +449,11 @@ class _Worker:
         if self.strand_sites == "auto":
             df = df.with_columns(pl.Series("rec_site", rec_site), pl.Series("pair", self.pair[mi]),
                                  pl.col("group").n_unique().over("key").alias("n_groups"))
+        elif self.strand_sites == "groups":
+            # the set of groups whose motifs match each base, as text (sorted ids), compared within an occurrence below
+            df = df.with_columns(pl.Series("rec_site", rec_site))
+            gsets = (df.group_by("key").agg(pl.col("group").unique().sort().cast(pl.Utf8).str.join(",").alias("gset")))
+            df = df.join(gsets, on="key", how="left")
         # same rules as motifs.assign_sites: most specific group, then its most general motif
         df = (df.sort(["key", "gsize", "group", "rank", "motif"], descending=[False, False, False, True, False])
               .unique(subset="key", keep="first", maintain_order=True))
@@ -453,6 +461,11 @@ class _Worker:
             uneven = pl.col("n_groups").min().over("site") != pl.col("n_groups").max().over("site")
             # half: a single-strand site cut out of an occurrence that has a record on each strand
             df = (df.with_columns((pl.col("pair") | uneven).alias("cut"), (pl.len().over("site") > 1).alias("two"))
+                  .with_columns(pl.when("cut").then(pl.col("rec_site")).otherwise(pl.col("site")).alias("site"),
+                                (pl.col("cut") & pl.col("two")).alias("half")))
+        elif self.strand_sites == "groups":
+            cut = pl.col("gset").n_unique().over("site") > 1
+            df = (df.with_columns(cut.alias("cut"), (pl.len().over("site") > 1).alias("two"))
                   .with_columns(pl.when("cut").then(pl.col("rec_site")).otherwise(pl.col("site")).alias("site"),
                                 (pl.col("cut") & pl.col("two")).alias("half")))
         else:
@@ -486,14 +499,18 @@ class _Worker:
         hit = pile.join(rec, on="key", how="inner")
         if not hit.height:
             return None
-        agg = hit.group_by("site").agg(pl.col("group").first(), (pl.col("key") // 8).min().alias("pk"),
-                                       pl.col("n_valid").sum().alias("n"), pl.col("n_mod").sum().alias("k"),
-                                       pl.col("half").first())
+        # in site-id order: the order of group_by is a hash order, and the part files keep it for sites at one
+        # position (two modification types, or two strands' sites of different motifs), so that the files differed
+        # with the blocks and from the compiled reader's (which emits sites in this order)
+        agg = (hit.group_by("site").agg(pl.col("group").first(), (pl.col("key") // 8).min().alias("pk"),
+                                        pl.col("n_valid").sum().alias("n"), pl.col("n_mod").sum().alias("k"),
+                                        pl.col("half").first())
+               .sort("site"))
         cid = np.array(cids, np.int32)[(agg["site"].to_numpy() >> 50) & 0xFFF]
         out = pl.DataFrame({"contig": cid, "group": agg["group"], "pos": agg["pk"].to_numpy() & ((1 << 33) - 1),
                             "n": agg["n"], "k": agg["k"]}).cast(SITE_SCHEMA)
-        if self.strand_sites == "auto":
-            # one more column in this mode only: the site holds one strand of a two-strand occurrence, so that
+        if self.strand_sites in ("auto", "groups"):
+            # one more column in these modes only: the site holds one strand of a two-strand occurrence, so that
             # contig coverage (median reads per site) can still be counted per occurrence
             out = out.with_columns(agg["half"].cast(pl.Int8).alias("half"))
         return out
@@ -512,28 +529,41 @@ def same_pairs(motifs, pairing: str) -> bool:
 def _rs(cfg: dict | None = None):
     """The compiled pileup reader (epirefine._kernels, through epirefine._rs), or None when the Python pass runs:
     switched off (EPIREFINE_RS=0), no compiled extension in this install, or (cfg given) a site definition the
-    reader does not implement: it builds the sites of 0.10 (complement pairs by sequence, strands summed, shared
-    positions by the motifs' record counts), so --shared-sites motif, --strand-sites auto or split, and a
-    --complement-pairs rule that pairs this motif list differently are read by the Python pass, which is the
-    reference."""
+    reader does not implement. It implements complement pairs by sequence, shared positions by the motifs' record
+    counts and every --strand-sites rule (sum, groups, auto, split; the rules other than sum from the build that
+    has "pileup_reader_strand_sites"), so --shared-sites motif and a --complement-pairs rule that pairs this motif
+    list differently are read by the Python pass, which is the reference: both write the same site rows."""
     if cfg is not None:
-        if cfg.get("group_rank") is not None or cfg.get("strand_sites", "sum") != "sum":
+        if cfg.get("group_rank") is not None:
             return None
         if not same_pairs(cfg["motifs"], cfg.get("pairing", "sequence")):
             return None
+        if cfg.get("strand_sites", "sum") != "sum":
+            return _rs_kernels("pileup_reader_strand_sites")
     return _rs_kernels("pileup_reader")
 
 
-def _run_range_rs(rs, cfg: dict, path: str, start: int, end: int, out_prefix: str, flush_rows: int):
-    """_run_range with the compiled reader: the same site rows, part files of whole contigs and bookkeeping."""
+def _run_range_rs(rs, cfg: dict, path: str, start: int, end: int, out_prefix: str, flush_rows: int,
+                  block: int | None = None):
+    """_run_range with the compiled reader: the same site rows, part files of whole contigs and bookkeeping.
+
+    The same part files, byte for byte, when `block` is given (a build with "pileup_reader_strand_sites"): the reader
+    ends its batches where the Python pass, reading the text in blocks of that size, flushes a part file; rows are
+    sorted by (contig, pos) and, at one position, kept in site-id order (the reader emits the sites of a contig in
+    that order; the Python pass sorts them so)."""
     asm = EncodedAssembly(cfg["asm_dir"])
     reader = rs.PileupReader(path, start, end, names=asm.names, offsets=asm.offsets, lengths=asm.lengths,
                              codes=asm.codes, motifs=cfg["motifs"], group_of=cfg["group_of"],
-                             motif_rank=cfg["motif_rank"], wanted=cfg["wanted"])
+                             motif_rank=cfg["motif_rank"], wanted=cfg["wanted"],
+                             strand_sites=cfg.get("strand_sites", "sum"),
+                             **({"python_block": block} if block is not None and rs.supports("pileup_reader_strand_sites")
+                                else {}))
+    # the column half (strand rules groups and auto) as the Python pass writes it, after the five of SITE_SCHEMA
+    schema = SITE_SCHEMA | ({"half": pl.Int8} if cfg.get("strand_sites", "sum") in ("auto", "groups") else {})
     parts = []
     for batch in reader.batches(flush_rows):
         f = f"{out_prefix}_{len(parts):04d}.parquet"
-        pl.DataFrame(batch, schema=SITE_SCHEMA).sort("contig", "pos").write_parquet(f, compression="zstd")
+        pl.DataFrame(batch, schema=schema).sort("contig", "pos", maintain_order=True).write_parquet(f, compression="zstd")
         parts.append(f)
     names = reader.contigs
     return {"parts": parts, "contigs": sorted(names), "first": names[0] if names else None,
@@ -544,7 +574,7 @@ def _run_range(cfg: dict, path: str, start: int, end: int, out_prefix: str, bloc
     rs = _rs(cfg)
     _rs_state.count("pileup_reader", rs is not None)
     if rs is not None:
-        return _run_range_rs(rs, cfg, path, start, end, out_prefix, flush_rows)
+        return _run_range_rs(rs, cfg, path, start, end, out_prefix, flush_rows, block)
     w = _Worker(cfg)
     seen: set = set()
     parts, buf, n_buf = [], [], 0
@@ -558,7 +588,7 @@ def _run_range(cfg: dict, path: str, start: int, end: int, out_prefix: str, bloc
         nonlocal buf, n_buf
         if buf:
             f = f"{out_prefix}_{len(parts):04d}.parquet"
-            pl.concat(buf).sort("contig", "pos").write_parquet(f, compression="zstd")
+            pl.concat(buf).sort("contig", "pos", maintain_order=True).write_parquet(f, compression="zstd")
             parts.append(f)
             buf, n_buf = [], 0
 
@@ -607,8 +637,8 @@ def extract_sites(asm: EncodedAssembly, pileup, motifs: list[Motif], group_of: l
            "group_rank": list(group_rank) if group_rank is not None else None,
            "pairing": pairing, "strand_sites": strand_sites}
     rs = _rs(cfg)
-    log(f"  pileup pass: {len(ranges)} byte ranges on {min(workers, len(ranges))} workers"
-        + (" (compiled reader)" if rs is not None else ""))
+    log(f"  pileup pass: {len(ranges)} byte ranges on {min(workers, len(ranges))} workers, --strand-sites {strand_sites}"
+        + (" (compiled reader)" if rs is not None else " (Python pass)"))
     env_before = os.environ.get("POLARS_MAX_THREADS")
     os.environ["POLARS_MAX_THREADS"] = "1"
     try:

@@ -293,7 +293,7 @@ Two tables of the main process are large and read only in row batches late in th
   - *Where the whole table is still read.* `FittedModel.score` reads in row batches only when the kept rows are
     a list (the default) and the table has more than 8,192 rows, and either the row form is used or the compiled
     kernels (`score_sums`) are in use. Otherwise it reads the file whole into memory, as the in-memory table was
-    before: with `--unknown-prior unbinned`, and on the numpy code (pure wheel or `EPIREFINE_RS=0`) on samples with
+    before: with `--unknown-prior unbinned` (the default since the version after 0.12.0, which reads every contig's row), and on the numpy code (pure wheel or `EPIREFINE_RS=0`) on samples with
     about 19 bins or fewer. On these paths the scoring peak is that of the in-memory table; the unit-table and calibration peaks
     are still lower.
 - **Host chunk tables** (`L_chunks`, 5.1 GiB on ZymoFecal). After the final fit only rows of a few mixed contigs
@@ -304,8 +304,8 @@ Two tables of the main process are large and read only in row batches late in th
 
 **Where, and how to switch it off.** `--temp-dir DIR` puts both files in DIR (default: the output directory;
 created if missing; a folder in which no file can be made stops the run at the start with one line).
-`--tables-in-memory` takes the path used before 0.12 instead: the contig tables stay in memory (about 5.9 GiB more in the
-main process on ZymoFecal, from the unit tables to the scores) and the chunk tables' file is memory-mapped as
+`--tables-in-memory` takes the path used before 0.12 instead. The contig tables stay in memory (about 5.9 GiB more in the
+main process on ZymoFecal, from the unit tables to the scores). The chunk tables' file is memory-mapped as
 before, without write-back or page drop, so its pages stay in the page cache. The outputs are the same either way.
 Both are recorded in `params.json` (`temp_dir`, `tables_in_memory`) and replayed by `epirefine rerun`.
 
@@ -324,10 +324,9 @@ background or at the end), stops the run with one line naming the folder (and, f
 space needed); the file is never read back. After a failed write-back the system may drop the unwritten pages,
 and on NFS a `pwrite` can itself report an earlier failed write-back, after which a sync returns no error and the
 lost range reads as zeros. So a disk that fills up half way stops the run instead of continuing in memory. Where
-`posix_fadvise` is missing (macOS) the files are still synced, so these errors are seen there too. The chunk-table
-file falls back to the array still in memory if it cannot be written; if its background write-back fails, the run
-stops in the same way before the file is read (the regional step), and if nothing reads it, the run ends with one
-warning (the outputs do not depend on it).
+`posix_fadvise` is missing (macOS) the files are still synced, so these errors are seen there too. The chunk-table file falls back to the array still in memory if it cannot be written. If its background write-back
+fails, the run stops in the same way before the file is read (the regional step). If nothing reads it, the run ends
+with one warning (the outputs do not depend on it).
 
 Outputs are byte-identical whether the tables are on disk or in memory (tests force the disk path on the synthetic
 community with 1 and 3 workers, down-weighted groups, the unbinned prior and without the kernels; the small suites
@@ -350,6 +349,11 @@ Up to 0.11 the kernels were a separate, unpublished package (`epirefine_rs`); 0.
   monoculture training suite, ZymoOral and the simulated look-alikes, every output table byte-identical, params.json
   values within 1.7e-14). The kernels' two CPU paths, `avx2_fma` (x86-64 with AVX2 and FMA) and `generic`
   (`EPIREFINE_RS_NO_SIMD=1` forces it), give the same bits.
+- **Pileup reader.** It implements every `--strand-sites` rule (`groups`, the default, since 0.13; `sum` only before)
+  with the default `--shared-sites sample` and any `--complement-pairs` rule that pairs the motif list as `sequence`
+  does; other site definitions are read by the Python pass. Both write the same part files byte for byte: the reader
+  ends its batches where the Python pass, reading the text in blocks, flushes a part file, and both keep the rows of
+  one position in site-id order.
 - **Record.** The log's third line (`kernels: compiled (<cpu path>; built from <commit>)` or `kernels: numpy
   (<reason>)`) and `params.json` `kernels` (available, used, reason, build commit, CPU path, module hash, and the
   calls per kernel on each path, `ran`) say which code ran. Two limits are in the CHANGELOG: `ran` can undercount

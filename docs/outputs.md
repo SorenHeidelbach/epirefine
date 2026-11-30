@@ -11,9 +11,9 @@ Everything EpiRefine writes into `--out`. For most uses you need only the first 
 | [`bin_evidence.tsv`, `host_profiles.tsv`, `motif_fit.tsv`](#bins-and-motifs) | What each bin's methylation looks like (`motif_fit.tsv` with `--motif-fit`). |
 | [`motif_groups.tsv`, `motif_noise.tsv`, `group_weights.tsv`, `detection_model.tsv`](#bins-and-motifs) | How the motifs were grouped, filtered and modelled. |
 | [`host_chunk_outliers.tsv`](#diagnostics) | Pieces of binned contigs that look foreign to their bin. |
-| [`calibration/`](#the-calibration-folder) | Eleven tables on the calibration of the probabilities. |
+| [`calibration/`](#the-calibration-folder) | Twelve tables on the calibration of the probabilities. |
 | [`params.json`](#paramsjson) | What the run was made with and what it fitted. |
-| [`unbinned_prior.tsv`](#outputs-of-non-default-options) | Only with `--unknown-prior unbinned`. |
+| [`unbinned_prior.tsv`](#unbinned_priortsv) | How often each motif group is methylated among the unbinned contigs: the model of a genome without a bin (not written with `--unknown-prior bins`). |
 | `cache/` | The site cache, reused by reruns (see `--cache-dir`). `manifest.json` holds its key (`inputs`), its part files (`parts`), `format` (2 since 0.12; missing in older caches) and `fingerprints` of the assembly and the pileup; `.lock` is the lock file runs share. |
 
 All tables are tab-separated with a header. Empty text fields are written as `""`, missing numbers as `NaN`, and
@@ -43,10 +43,21 @@ One row per contig of the assembly.
 | `map`, `p_map` | the most probable explanation overall (own bin, another bin or `unknown`) and its probability |
 | `p_unknown` | probability that the contig comes from a genome without a bin |
 | `credible_set_95` | the smallest set of bins (and `unknown`) that together hold 95% of the probability; one entry = a clear answer, several = methylation cannot decide between them |
-| `expected_evidence` | how much methylation evidence (nats) the contig is expected to carry for its bin (its input bin; for an unbinned contig, its best-scoring bin) against a random genome of the community, computed from its sites and read counts only and divided by the run's temperature; below `--min-evidence` (3), a contig that would be kept or unbinned gets no call (status no_methylation_evidence) |
-| `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site (["5x" below](#coverage-and-5x)); 0 for a contig without motif sites; below `--min-contig-coverage` (5) it is not judged |
+| `expected_evidence` | how much methylation evidence (nats) the contig is expected to carry for its bin (its input bin; for an unbinned contig, its best-scoring bin) against the genome without a bin as the posteriors model it (`--unknown-prior`), computed from its sites and read counts only and divided by the run's temperature; below `--min-evidence` (3), a contig that would be kept gets no call (status no_methylation_evidence) |
+| `expected_evidence_reverse` | unbinned contigs: the reverse direction, the evidence (nats) for the genome without a bin over the best-scoring bin had the contig come from that genome; an unbinned contig gets no call (no_methylation_evidence) only when both this and `expected_evidence` are below `--min-evidence`; empty for binned contigs |
+| `coverage` | the contig's coverage as EpiRefine counts it: the median, over all its motif sites, of the valid calls at a site ([below](#coverage-and-the-two-gates)); 0 for a contig without motif sites; below `--min-contig-coverage` (10) it gets no call |
 | `p_regional_foreign`, `p_regional_mixed` | long binned contigs: probability that it is foreign along its whole length, and that it is partly its bin's and partly foreign |
 | `foreign_segments`, `segment_bins` | for `mixed` contigs: the foreign stretches (`start-end` in bp, `;`-separated) and the bin each fits best |
+| `coverage_fold` | placements only ([placement warnings](#placement-warnings)): the contig's `coverage` divided by the length-weighted mean `coverage` of the bin it is placed into (that bin's contigs as given, contigs with coverage 0 left out); empty for other contigs, and when no contig of the bin has coverage |
+| `gc_z` | placements only: the contig's GC (G+C of A+C+G+T) minus the mean GC of 200 windows of the contig's length from the bin, divided by their standard deviation; empty when not assessable |
+| `kmer_distance_ratio` | placements only: the contig's tetranucleotide distance to the bin divided by the 99th percentile of the same 200 windows' distances to the rest of the bin (1 = at the edge of the bin's own range); empty when not assessable |
+| `warnings` | placements only: the warnings that fire, `;`-separated, in the order coverage, gc, kmer; empty when none ([format](#placement-warnings)) |
+| `context_bin` | flags (contaminant, moved) and inclusions only: the bin the next five columns refer to, the contig's own bin for a flag or move, the bin it is included into for an inclusion (absent with `--no-warnings`) |
+| `coverage_ratio` | the contig's coverage over `context_bin`'s length-weighted mean coverage (its contigs as given, the contig itself left out) |
+| `gc_difference` | the contig's GC minus `context_bin`'s (all its contigs as given, the contig left out), in percentage points |
+| `host_motifs_methylated` | of `context_bin`'s methylated motif groups (its level at least 0.5; groups dropped by the noise filter not counted), how many have sites on the contig that read methylated (the contig's level at least 0.5) |
+| `host_motifs_unmethylated` | how many have sites on the contig that read unmethylated: all of them unmethylated suggests another host (a flag on such a contig in a pure culture: a contaminant of the culture, or a plasmid that lost the host's methylation) |
+| `host_motifs_no_sites` | how many have no site on the contig: the host's motifs say nothing about it |
 
 ### Statuses
 
@@ -54,30 +65,83 @@ One row per contig of the assembly.
 |---|---|---|
 | `kept` | binned; its methylation fits its bin | yes, in its bin |
 | `contaminant` | binned; its methylation contradicts its bin (`p_contaminant` ≥ 0.5 and a clear difference in at least one motif group). Also a contaminant that fitted another bin but was not moved there because that bin already holds its sequence (`redundancy_with_bin` ≥ 0.3) | no |
-| `moved` | a contaminant whose best alternative bin has probability ≥ 0.9 | yes, in that bin |
+| `moved` | a contaminant whose best alternative bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `mixed` | a long binned contig that is partly its bin's and partly another genome's; nothing is split | yes, in its bin |
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
 | `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
-| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` is below `--min-evidence`, so methylation cannot support that. Set last, after every flag and inclusion: it never changes a bin | binned: yes, unchanged |
-| `low_coverage` | `coverage` below `--min-contig-coverage` (5): no call | binned: yes, unchanged |
-| `too_short` | shorter than `--min-contig-length` (1 kb): no call | binned: yes, unchanged |
+| `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` (unbinned: also `expected_evidence_reverse`) is below `--min-evidence`, or it has no sites. It means that its bin cannot be told from the genome without a bin that the posteriors use, or that it has too few sites; it is not a sign of contamination. Set last, after every flag and inclusion: it never changes a bin, and a flag, move or inclusion with a low `expected_evidence` stays a call | binned: yes, unchanged |
+| `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
+| `too_short` | shorter than `--min-contig-length` (5 kb; 1 kb up to 0.12): no call | binned: yes, unchanged |
 
-`low_coverage` and `too_short` contigs take no part in any estimate; `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
+`low_coverage` and `too_short` contigs get no call and no `p_contaminant`. Those at or above the estimate gate
+(`--estimate-min-coverage` 5 and `--estimate-min-length` 1 kb) still enter the estimates made from single contigs
+(unknown share, contamination rate, unbinned-genome prior, calibration pieces); those below it do not. Binned contigs
+of any coverage and length still enter the bin profiles, the caller fit and the motif-group weights ([below](#coverage-and-the-two-gates)). `no_methylation_evidence` is a label only. When the [calibration guard](#paramsjson) fires, no contig is `contaminant`, `moved` or `included`.
 
-### Coverage and "5x"
+### Placement warnings
 
-`coverage` and `--min-contig-coverage` count valid calls per motif site, not read depth. For each motif site the
+A placement is the inclusion of an unbinned contig (`included`) or the move of a flagged one (`moved`). For every
+placement EpiRefine measures how far the contig is from the bin it is placed into, in three ways, and writes the
+magnitudes (`coverage_fold`, `gc_z`, `kmer_distance_ratio`) whether a warning fires or not, so that you can apply
+your own cut-off. A warning fires at these defaults:
+
+| Warning | Fires when | Example | Option |
+|---|---|---|---|
+| `coverage` | `coverage_fold` ≥ 3, or ≤ 1/3 | `coverage=3.4x_above_bin`, `coverage=4.1x_below_bin` (fold 0.24) | `--warn-coverage-fold` |
+| `gc` | \|`gc_z`\| > 4 | `gc=+5.2sd`, `gc=-4.3sd` | `--warn-gc-z` |
+| `kmer` | `kmer_distance_ratio` ≥ 1.5 | `kmer=1.8x_bin_range` | `--warn-kmer-ratio` |
+
+The column `warnings` lists the warnings that fire, in the order coverage, gc, kmer, separated by `;`, with no
+spaces, each as `name=magnitude` (one decimal), for example `coverage=6.2x_above_bin;gc=-4.6sd`. Split on `;`, then
+on the first `=`. An empty cell means no warning, or nothing that could be measured: see the three number columns.
+
+**A warning does not say the placement is wrong.** Multi-copy plasmids and phages often differ in coverage and
+composition from their host, and the contigs a binner leaves unbinned are often the unusual parts of a genome
+(islands, rRNA operons, mobile elements). The warnings block nothing and change no decision: the bins and statuses are
+those of a run with `--no-warnings`, which leaves the four columns out. On six real community samples with Hi-C
+(exploratory; 407 placements), 56 placements (14%) carried a warning; half of these were circular or classed as
+plasmid or virus by geNomad. Hi-C agreed with 30 of the 32 warned placements it could judge and with all 242
+unwarned ones; the two it disagreed with (both viruses by geNomad) carried GC and k-mer warnings.
+
+How each is measured:
+
+- Coverage: the contig's `coverage` over the bin's length-weighted mean `coverage`, from the bin's contigs as given
+  (before refinement; contigs with coverage 0 left out). A single-contig bin is compared with its one contig.
+- GC and k-mer: 200 windows of the contig's length are drawn from the bin's contigs that are not flagged (start
+  positions uniform over every place a window fits inside one contig; a single-contig bin gives windows along its
+  contig). A contig at least twice `--warn-max-window` (50 kb) long is compared through its own windows of that
+  length: the median of their GC, and the median of their k-mer distances, against bin windows of that length. The
+  k-mer distance is the Euclidean distance between frequencies of the 136 canonical tetranucleotides (a 4-mer and its
+  reverse complement counted together); each bin window is compared with the bin without it. The same windows serve
+  GC and k-mer. Not assessable (empty) when the bin cannot hold 20 disjoint windows of the length used. The windows
+  come from a random generator per contig and bin, seeded from `--seed`: the same for any number of workers.
+
+### Coverage and the two gates
+
+Two gates use `coverage` and length. The call gate (`--min-contig-coverage` 10, `--min-contig-length` 5,000 bp; since
+0.13) decides which contigs may get a call. The estimate gate (`--estimate-min-coverage` 5, `--estimate-min-length`
+1,000 bp; the single gate of 0.12) decides which contigs feed the estimates made from single contigs: the
+calibration pieces (cut only from binned contigs at or above its coverage), the unknown share (unbinned contigs),
+the contamination rate (binned contigs), the unbinned-genome prior (unbinned contigs) and the regional model of long
+binned contigs (coverage only). It does not apply to the bin profiles, the caller-noise fit (`detection_model.tsv`)
+or the motif-group weights (`group_weights.tsv`): these use every binned contig, whatever its coverage and length.
+The motif noise filter uses the binned contigs of at least 10x. Raising the call gate therefore removes calls but does
+not change the unknown share, the contamination rate, the temperature or any other estimate.
+Coverage is the contig's own coverage in the sample that is run (no thinning, no genome-level value), counted as below.
+
+`coverage`, `--min-contig-coverage` and `--estimate-min-coverage` count valid calls per motif site, not read depth. For each motif site the
 pileup's valid calls (`N_valid`, column 10 of modkit's bedMethyl) are summed over the rows that belong to the site;
 the contig's `coverage` is the median of these sums over all its motif sites (every motif group, including groups
-the noise filter drops). With the default `--strand-sites sum`, a site of a palindromic motif (such as GATC), or of
-a motif listed with its reverse complement, holds both strands, so its count is the valid calls of both strands
-summed; a site of any other motif is one strand. "5x" (the default cut-off) therefore means a median of 5 valid
+the noise filter drops). A site of a palindromic motif (such as GATC), or of a motif listed with its reverse
+complement, holds both strands (with the default `--strand-sites groups` except where the two strands' bases are sites
+of different motif groups; with `--strand-sites sum` always). Its count is then the valid calls of both strands
+summed. A site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
 calls per site: at a given read depth a palindromic site counts about twice what a one-strand site counts, and the
 median mixes the two kinds in the proportions the contig's motifs have. Valid calls exclude reads that modkit
-filtered or could not call at the site, so they are below the read depth. With `--strand-sites auto` the sites
-stored as single strands count double here, so the coverage does not depend on how the strands were split.
+filtered or could not call at the site, so they are below the read depth. With `--strand-sites groups` (the default) or `auto`
+the sites stored as single strands of a two-strand occurrence count double here, so the coverage does not depend on how the strands were split.
 
 ## Flag and inclusion files
 
@@ -144,8 +208,11 @@ columns), so scripts written for that format read them unchanged.
 - **`detection_model.tsv`**: the basecaller model per motif group (`group`): the mean share of reads called modified
   at unmethylated (`mu0`) and at methylated sites (`mu1`), their concentrations (`kappa0`, `kappa1`; small = more
   spread between sites), `pi1`, the share of the labelled sites (those of bins clearly unmethylated or clearly
-  methylated in the group) that come from methylated bins, and `n_sites`, the group's sites with at least
-  `--min-cov` calls on binned contigs.
+  methylated in the group) that come from methylated bins, `n_sites`, the group's sites with at least
+  `--min-cov` calls on binned contigs, `omega`, the fitted share of methylated sites in the bins labelled methylated
+  (the methylated component is fitted there as a mixture with the unmethylated one; empty (`NaN`) when no bin is
+  labelled methylated and the group takes its modification type's component), and `meth_bins`, the number of bins
+  labelled methylated (a component that rests on one bin is warned about in the log).
 
 ## Diagnostics
 
@@ -162,11 +229,17 @@ without its source contig (**test A**, the right answer is its bin), and against
 told from its nearest competitor ("distinct": the bin has no look-alike and the piece's expected log Bayes factor
 for its bin over the nearest other bin is at least 3). Pieces that overlap a 50 kb chunk the robust fit calls foreign
 to its bin are left out of the calibration (`foreign_excluded`). Lengths are in bp. `fragments.tsv`, `summary.tsv`,
-`reliability.tsv`, `temperature_by_length.tsv` and `assignability.tsv` are computed at the temperature and with the
-model of a genome without a bin that the decisions use: the community-only fit, also on runs where `params.json`
-holds `unknown_model_forced` (the 0.11 switch would have chosen relatives; with the deprecated `--relatives switch`
-they describe the switch's choice). `false_flag_rate.tsv` and `reliability_deployed.tsv` use the settings of the
-decisions.
+`reliability.tsv`, `temperature_by_length.tsv` and `assignability.tsv` are computed at the temperature the decisions
+use, with the model of a genome without a bin that the calibration fits: the community draw (the bins' own motif
+frequencies; the community-only fit, also on runs where `params.json` holds `unknown_model_forced`: the 0.11 switch
+would have chosen relatives; with the deprecated `--relatives switch` they describe the switch's choice).
+
+**Which genome without a bin each table uses.** With `--unknown-prior unbinned` (the default) the decisions score a
+genome without a bin with the model built from the unbinned contigs (`unbinned_prior.tsv`), not with the community
+draw. `false_flag_rate.tsv` and `reliability_deployed.tsv` use the decisions' share of unknown genomes, contamination
+rate and temperature, but the community draw as the genome without a bin, as the
+calibration does. Only `calibration_check.tsv` uses the genome without a bin that the decisions use. The tables can
+therefore disagree; with `--unknown-prior bins` all of them use the community draw.
 
 | Table | One row per | Columns |
 |---|---|---|
@@ -179,14 +252,23 @@ decisions.
 | `reliability.tsv` | test and probability bin of width 0.1 | `test` (`A` or `B`, all kept pieces, calibrated temperature, reference share 0.1), `conf_lo`, `conf_hi` (the bin), `n`, `mean_confidence` (mean probability of the most probable label), `accuracy` (share whose most probable label is right) |
 | `assignability.tsv` | class of expected evidence | `expected_log_bf_lo`, `expected_log_bf_hi` (the class of `expected_log_bf_vs_nearest`: below 0.5, 0.5-1, 1-2, 2-3, 3-5, 5-10, 10 and more), `n`, `accuracy`, `mean_confidence`, `set95_mean_size` (test A), `mean_observed_log_bf_true_vs_nearest` (the observed log Bayes factor of the right bin over the best other bin, divided by the temperature). Shows whether the expected evidence, computed without looking at methylation, predicts accuracy |
 | `lookalikes.tsv` | bin | `bin`, `nearest_bin` (the bin with the closest fingerprint), `max_phi_difference` (the largest difference of mean methylated fraction between the two over motif groups), `has_lookalike` (that difference is below 0.15: the two cannot be told apart, and the bin's pieces are left out of test B) |
-| `false_flag_rate.tsv` | piece length (`all` = every length) and set of pieces | `length`, `fragments` (`all` pieces, or those `kept` by the calibration), `n`, `median_sites`, `mean_p_foreign` (mean probability of being foreign when each piece is judged as a binned contig of its own bin, at the run's share of unknown genomes, contamination rate and temperature), `rate_p_foreign_above_threshold` (share at or above `--contamination-threshold`), `rate_gate_passed` (share that clears `--min-methylome-difference`), `false_flag_rate` (share meeting both: true members that would be flagged), `false_flags` (their number) |
-| `reliability_deployed.tsv` | test, piece length and probability bin of width 0.1 | `test`: `A_any_candidate` (every candidate's probability in test A; observed = it is the right one), `A_map` (the most probable label; observed = it is right), `B_unknown` (the probability of "unknown" in test B on the distinct pieces; observed = 1); `length`, `p_lo`, `p_hi` (the bin), `n`, `mean_p` (mean predicted probability), `observed` (observed share). At the share of unknown genomes and the temperature used for the decisions |
+| `false_flag_rate.tsv` | piece length (`all` = every length) and set of pieces | `length`, `fragments` (`all` pieces, or those `kept` by the calibration), `n`, `median_sites`, `mean_p_foreign` (mean probability of being foreign when each piece is judged as a binned contig of its own bin, at the run's share of unknown genomes, contamination rate and temperature), `rate_p_foreign_above_threshold` (share at or above `--contamination-threshold`), `rate_gate_passed` (share that clears `--min-methylome-difference`), `false_flag_rate` (share meeting both: true members that would be flagged), `false_flags` (their number). The genome without a bin is the community draw, not the model the decisions use ([above](#the-calibration-folder)) |
+| `calibration_check.tsv` | test and piece length (and `all`) | calibration where calls are made: the kept pieces whose top probability lies in [`p_lo`, `p_hi`) = [0.9, 0.999), at the temperature, share of unknown genomes and unknown-genome model of the decisions. `test`: `A` (bin present; right answer the piece's bin), `B` (bin removed, the distinct pieces of the temperature fit; right answer unknown), `B_all` (bin removed, every kept piece, look-alike bins included); `pieces`, `observed_errors` (top label wrong), `expected_errors` (sum of 1 - top probability), `observed_over_expected` with `lo95`, `hi95` (percentile interval over 1,000 resamples of the source bins), `top_source_bins` and `top_wrong_winners` (the three bins with most errors, `bin:count`). The genome without a bin is the one the decisions use. Report only ([how to read it](#reading-the-calibration-check)) |
+| `reliability_deployed.tsv` | test, piece length and probability bin of width 0.1 | `test`: `A_any_candidate` (every candidate's probability in test A; observed = it is the right one), `A_map` (the most probable label; observed = it is right), `B_unknown` (the probability of "unknown" in test B on the distinct pieces; observed = 1); `length`, `p_lo`, `p_hi` (the bin), `n`, `mean_p` (mean predicted probability), `observed` (observed share). At the share of unknown genomes and the temperature used for the decisions, with the community draw as the genome without a bin, not the model the decisions use ([above](#the-calibration-folder)) |
 
 `false_flag_rate.tsv` brackets the false-flag rate: the `kept` row leaves out the pieces of chunks the robust fit
 calls foreign (a lower bound), the `all` row counts them (an upper bound: where a bin really holds foreign contigs,
 their pieces are correctly flagged and counted here as false). On the development benchmarks 0 of 5,723 kept member
 pieces of the training communities would have been flagged (development data), so a clearly higher rate means flags
 in this sample deserve a second look; no threshold for it has been validated.
+
+#### Reading the calibration check
+
+The probabilities are calibrated on pieces cut from the binned genomes, not on genomes without a bin. Test B only
+removes a piece's own bin, which is not the same as a genome that never had a bin. So `calibration_check.tsv` says
+how well the probabilities fit pieces of binned genomes, and nothing direct about contigs of genomes without a bin.
+In each row, an `observed_over_expected` near 1 means the probabilities in [0.9, 0.999) match the errors on those
+pieces, and an interval (`lo95`, `hi95`) wholly above 1 means more errors than the probabilities say.
 
 ## `params.json`
 
@@ -227,7 +309,8 @@ string `"inf"` (a `tau` of `"inf"` means no variation between a contig and its b
 **Every option as given**, under the name of the command-line option with underscores. Decisions:
 `contamination_threshold`, `min_methylome_difference`, `include_threshold`, `include_threshold_unmethylated`,
 `max_redundancy`, and `p_unknown_given` (`--p-unknown`). Which contigs are judged: `min_evidence`,
-`min_contig_coverage`, `min_contig_length`, `min_cov`. Motifs: `group_weights` (false with `--no-group-weights`),
+`min_contig_coverage`, `min_contig_length`, `estimate_min_coverage` and `estimate_min_length` (`null` when not given),
+`min_cov`; `estimate_gate_used` holds the estimate gate the run used, as [coverage, length]. Motifs: `group_weights` (false with `--no-group-weights`),
 `motif_noise_filter` (false with `--no-motif-noise-filter`), `min_jaccard`, `noise_max_off_share`, `shared_sites`,
 `complement_pairs`, `strand_sites`, `group_sample_bp` (`--group-sample-mb` in bp). Long contigs: `regional_model`
 (false with `--no-regional-model`), `chunk_size`. Model and calibration: `variation`,
@@ -237,7 +320,10 @@ string `"inf"` (a `tau` of `"inf"` means no variation between a contig and its b
 Memory: `tables_in_memory` (`--tables-in-memory`). The rule
 variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_leave_out`, `gate_unweighted`,
 `eps_gated`, `unknown_prior`, `unknown_prior_strength`, `two_state_warning`, `redundancy_order`,
-`siteless_bin_guard`. The calibration-core options: `temperature_law`, `evidence_temperature`.
+`siteless_bin_guard`. The placement warnings: `placement_warnings` (false with `--no-warnings`),
+`warn_coverage_fold`, `warn_gc_z`, `warn_kmer_ratio`, `warn_max_window`; with the warnings on,
+`placement_warnings_result` holds the number of `placements`, how many carry each warning (`warned`), how many carry
+any (`any`), and how many could not be measured (`not_assessable`, per warning). The calibration-core options: `temperature_law`, `evidence_temperature`.
 `relatives` and `unknown_share` hold the values used (`community-only` and `t1` by default), not `null`.
 
 **Fitted values.**
@@ -269,9 +355,9 @@ variants: `regional_leave_out`, `regional_withdraw`, `regional_tempered`, `gate_
   the decisions use: `fired` when the law's temperature at 1,000 sites is at the upper bound of its search,
   `temperature` is that value and `cap` 100. See the FAQ, "Known limitations".
 
-## Outputs of non-default options
+## `unbinned_prior.tsv`
 
-- **`unbinned_prior.tsv`** (with `--unknown-prior unbinned`): per motif group (`group`, `motifs`), how often it is
-  methylated among the bins (`methylated_among_bins`) and among the unbinned contigs that get a decision
-  (`methylated_among_unbinned`), and how many of those unbinned contigs have sites in the group
-  (`unbinned_contigs_with_sites`).
+The model of a genome without a bin (default `--unknown-prior unbinned`; not written with `--unknown-prior bins`):
+per motif group (`group`, `motifs`), how often it is methylated among the bins (`methylated_among_bins`) and among the
+unbinned contigs that get a decision (`methylated_among_unbinned`, with `--unknown-prior-strength` pseudo-contigs at
+the bins' frequency), and how many of those unbinned contigs have sites in the group (`unbinned_contigs_with_sites`).

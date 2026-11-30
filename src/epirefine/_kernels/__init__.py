@@ -56,8 +56,8 @@ def cpu_path() -> str:
 def supports(feature: str) -> bool:
     """True if this build provides `feature`.
 
-    Features: "pileup_reader" (motif matching in the kernel), "pileup_reader_keys" (site keys given
-    by the caller), "motif_scan", "site_records", the inputs "plain", "bgzf", "gzip", and
+    Features: "pileup_reader" (motif matching in the kernel), "pileup_reader_strand_sites" (its strand
+    rules other than sum), "pileup_reader_keys" (site keys given by the caller), "motif_scan", "site_records", the inputs "plain", "bgzf", "gzip", and
     "libdeflate" (BGZF blocks inflated by libdeflate rather than the pure-Rust inflater), the model
     kernels "model_kernels", "cell_sums", "score_sums", and the CPU path "cpu:avx2_fma" or "cpu:generic".
     "api>=N" is true when the interface version is at least N.
@@ -152,6 +152,16 @@ class PileupReader:
     motifs, group_of, motif_rank: the motifs (tuples or objects with seq, mod_pos, mod_type), the group of
     each and its record count; wanted: contig ids to keep (None = all).
 
+    strand_sites: when the two strands of an occurrence are one site, as EpiRefine's --strand-sites ("sum",
+    "groups", "auto", "split"; the rules of sites._Worker.records). Under "groups" and "auto" the rows have one
+    more column, half (int8). A rule other than "sum" needs the feature "pileup_reader_strand_sites".
+
+    python_block: the block size of EpiRefine's Python pass (sites._run_range). When given, a batch of
+    next_batch(max_rows) ends where that pass, called with the same block and flush_rows = max_rows, ends a part
+    file (after a block of the text, at its last contig but one, once max_rows rows are buffered), so that the two
+    write the same part files; without it a batch ends at the first contig end after max_rows rows. Needs the
+    feature "pileup_reader_strand_sites".
+
     check_eof: a BGZF file read to its end must finish with the empty end-of-file block that bgzip writes;
     without it the file is taken to be truncated and OSError is raised.
 
@@ -163,11 +173,19 @@ class PileupReader:
     """
 
     def __init__(self, path, start: int, end: int, *, names: Sequence[str], offsets, lengths, codes, motifs,
-                 group_of, motif_rank, wanted=None, check_eof: bool = True):
+                 group_of, motif_rank, wanted=None, check_eof: bool = True, strand_sites: str = "sum",
+                 python_block: int | None = None):
+        # the new arguments are passed only when set, so that this file still drives a build from before them
+        extra = {}
+        if strand_sites != "sum":
+            extra["strand_sites"] = str(strand_sites)
+        if python_block is not None:
+            extra["python_block"] = int(python_block)
         self._r = _core.PileupReader(os.fspath(path), int(start), int(end), list(names), _i64(offsets), _i64(lengths),
                                      _codes(codes), _motifs(motifs), [int(g) for g in group_of],
                                      [int(r) for r in motif_rank],
-                                     None if wanted is None else sorted(int(i) for i in wanted), bool(check_eof))
+                                     None if wanted is None else sorted(int(i) for i in wanted), bool(check_eof), **extra)
+        self._half = strand_sites in ("groups", "auto")
 
     @classmethod
     def with_keys(cls, path, start: int, end: int, *, names: Sequence[str], key_ptr, keys, key_group, key_site,
@@ -180,19 +198,23 @@ class PileupReader:
         keys give no rows. All keys are held in memory for the life of the reader.
         """
         self = cls.__new__(cls)
+        self._half = False
         self._r = _core.PileupReader.with_keys(os.fspath(path), int(start), int(end), list(names), _i64(key_ptr),
                                                _i64(keys), np.ascontiguousarray(key_group, dtype=np.int32),
                                                _i64(key_site), bool(check_eof))
         return self
 
     def next_batch(self, max_rows: int = 20_000_000) -> dict[str, np.ndarray] | None:
-        """The next rows as a dict of arrays (SITE_COLUMNS), or None when the range is exhausted. A batch
-        holds whole contigs and at least max_rows rows unless the range ends first; rows are in file order
-        of the contigs, unordered within a contig."""
+        """The next rows as a dict of arrays (SITE_COLUMNS, and half under the strand rules groups and auto), or
+        None when the range is exhausted. A batch holds whole contigs and at least max_rows rows unless the range
+        ends first; rows are in file order of the contigs, unordered within a contig."""
         b = self._r.next_batch(int(max_rows))
         if b is None:
             return None
-        return {name: a for (name, _), a in zip(SITE_COLUMNS, b)}
+        out = {name: a for (name, _), a in zip(SITE_COLUMNS, b)}
+        if self._half:
+            out["half"] = b[5]
+        return out
 
     def batches(self, max_rows: int = 20_000_000) -> Iterator[dict[str, np.ndarray]]:
         while True:
@@ -204,8 +226,8 @@ class PileupReader:
     def read_all(self) -> dict[str, np.ndarray]:
         """All rows of the range at once (memory grows with the range; for tests and small inputs)."""
         parts = list(self.batches(1 << 62))
-        return {name: (np.concatenate([p[name] for p in parts]) if parts else np.empty(0, dt))
-                for name, dt in SITE_COLUMNS}
+        cols = SITE_COLUMNS + ((("half", np.int8),) if self._half else ())
+        return {name: (np.concatenate([p[name] for p in parts]) if parts else np.empty(0, dt)) for name, dt in cols}
 
     @property
     def finished(self) -> bool:

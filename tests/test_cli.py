@@ -45,7 +45,7 @@ def test_cli_passes_every_run_argument():
     from epirefine.pipeline import run
     dests = {a.dest for a in _run_parser()._actions}
     renamed = {"motifs_path": "motifs", "motif_noise_filter": "no_motif_noise_filter", "group_weights": "no_group_weights",
-               "regional_model": "no_regional_model", "do_calibrate": "no_calibrate", "group_sample_bp": "group_sample_mb",
+               "regional_model": "no_regional_model", "placement_warnings": "no_warnings", "do_calibrate": "no_calibrate", "group_sample_bp": "group_sample_mb",
                "write_motif_fit": "motif_fit"}
     for name in inspect.signature(run).parameters:
         assert renamed.get(name, name) in dests, name
