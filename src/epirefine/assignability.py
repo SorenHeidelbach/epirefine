@@ -247,8 +247,15 @@ def margin_unknown_vs_bin(model: FittedModel, H1, H0, bins: np.ndarray, temperat
         tot = np.zeros(n)
         for w, phi in ((1 - c, phis[0]), (c, phis[1])):
             Lp = model.marginal(asimov(H1[sl], H0[sl], np.broadcast_to(phi, (n, len(phi)))))
-            Lp = np.asarray(Lp, np.float64)
-            du = logsumexp(Lp + unk[None], axis=-1) - logsumexp(Lp + prof, axis=-1)    # [n, M]
+            du = np.empty((n, len(c)))                                                 # [n, M]
+
+            def rows(r):
+                # each unit's log-sums along the grid from its own row: on threads over rows (they were one
+                # thread's work, most of the reverse evidence's 200 s on ZymoFecal); the batches and the BLAS
+                # products of the marginal above are the same as before, so are the bits
+                x = np.asarray(Lp[r], np.float64)
+                du[r] = logsumexp(x + unk[None], axis=-1) - logsumexp(x + prof[r], axis=-1)
+            _on_threads(rows, n, 8)
             tot += (w[None, :] * du).sum(1)
         out[sl] = tot / temperature
     return out

@@ -108,6 +108,38 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   the two it disagreed with carry the GC and k-mer warnings.
 
 ### Performance
+- **Scoring in batches under the unbinned prior** (memory regression of 0.13.0, design note
+  `memory_regression_0.13.0_2026-11-28.md`, option 1). `--unknown-prior unbinned` switched batched scoring off: the
+  whole contig table was read and a second full copy (every contig's marginal rows, `Lp`) was built and kept to the
+  end of the run, though only the unbinned prior (one row at a time) and the leave-one-out scores (binned contigs)
+  read it. Now the unbinned prior's per-row terms are computed in each batch and only the binned contigs' rows are
+  kept. The arithmetic of every row is unchanged: the community terms of a large table are BLAS products over all
+  contigs at once, whose last bits depend on how BLAS splits the rows over its threads, so the batches write their
+  marginal rows to a temporary file in the temp folder (group by group) and those products still run over all
+  contigs; the temp folder needs about one more contig-table size during the scores step (if it cannot be written
+  the old path runs). Tables of at most 8,192 contigs are scored at once as before. Output files byte-identical:
+  tests for batch sizes 2,048/4,096 (model) and 16/32/48 (pipeline, one and three workers) against the old path.
+- **Contig coverage taken part by part** (same design note, option 2). The median reads per motif site of every
+  contig ran as one query over all site-cache parts, which under `--strand-sites groups` also read the half column
+  (about 26 bytes per site: the coverage ridge of every large sample). Now each part is read alone and the sites of
+  a contig split across parts are collected and its median taken at the end (`contig_coverage`): the same median,
+  the half rule `n * (1 + half)` included. Output files byte-identical; test with contigs split across parts.
+- **Reverse evidence on threads** (same design note, option 3). The reverse direction of the expected evidence
+  (the unknown over the best bin, for every unbinned contig) took its log-sums along the grid on one thread. They now
+  run on the evidence step's threads, row by row; the batches and the marginal products are unchanged, so the values
+  are the same bits for any thread count (test against the one-thread loop). It is still computed for every
+  unbinned contig: restricting it to contigs above the estimate gate would be faster but would write NaN evidence
+  for the others (an option for the user, not taken).
+- **Measured, the three changes above together** (ZymoFecal, development, Nanomotif 1.3.0 motifs, seed 1,
+  calibration seed 1, 12 workers, warm site cache; one run of 4b119e0 against the stored run of 851b3c7; shared,
+  loaded machine (1-minute load 2.9 at the start against 1.2), so the times are not speed evidence): all 14 output files and the calibration folder
+  byte-identical (`params.json` differs only in run-specific entries). Main-process peak 21.09 -> 18.41 GiB, now set
+  by the calibration stage (17.9 / 18.2 GiB sampled in both runs, unchanged code). By stage, main-process peak
+  (sampled): coverage median 19.97 -> 6.34 GiB, scores 20.67 -> 14.23, evidence 20.93 -> 16.79. Summed anonymous
+  memory peak 26.12 -> 26.01 GiB (the unit tables, unchanged); cgroup peak 33.7 -> 29.4 GiB. Time: evidence step
+  339 -> 225 s; scores + unbinned prior + leave-one-out 174 -> 215 s (the temporary file); calibration, which did
+  not change, took 256 -> 328 s on the busier machine; wall 1,133 -> 1,139 s. 30 realistic development
+  communities: all 810 output files byte-identical to 851b3c7 after each of the three commits.
 - **The compiled pileup reader implements every `--strand-sites` rule** (user, 2026-11-27: "make a compiled version of
   one stranded reader"). Up to now it implemented `sum` only, so a cold build at the new default (`groups`) read the
   pileup with the Python pass; `auto` and `split` are covered too. A speed-up with identical outputs. The reader and

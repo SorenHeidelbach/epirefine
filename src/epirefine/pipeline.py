@@ -234,6 +234,37 @@ def _same_partition(a, b) -> bool:
     return [fa.setdefault(x, len(fa)) for x in a] == [fb.setdefault(x, len(fb)) for x in b]
 
 
+def contig_coverage(parts: list[str]) -> dict[int, float]:
+    """Median reads per motif site of every contig in the site-cache parts: {contig id: median}.
+
+    With --strand-sites auto or groups some occurrences are stored as two single-strand sites (column half); their
+    reads are doubled (n * (1 + half)), so that the coverage of a contig does not depend on how many of its sites
+    were cut. The parts are read one at a time (all parts at once held about 26 bytes per site: the run's peak on
+    the largest samples). Most contigs lie in one part; the sites of a contig split across parts are collected and
+    its median taken over all of them at the end: the same median (the same values, and a median does not depend
+    on their order).
+    """
+    has_half = "half" in pl.scan_parquet(parts[0]).collect_schema().names() if parts else False
+    n_site = pl.col("n") * (1 + pl.col("half")) if has_half else pl.col("n")
+    cols = ["contig", "n", "half"] if has_half else ["contig", "n"]
+    seen: dict[int, int] = {}
+    for f in parts:
+        for c in pl.read_parquet(f, columns=["contig"])["contig"].unique().to_list():
+            seen[c] = seen.get(c, 0) + 1
+    split = pl.DataFrame({"contig": sorted(c for c, k in seen.items() if k > 1)}, schema={"contig": pl.Int32})
+    cov: dict[int, float] = {}
+    held = []
+    for f in parts:
+        d = pl.read_parquet(f, columns=cols).select("contig", n_site.alias("v"))
+        if split.height:
+            held.append(d.join(split, on="contig", how="semi"))
+            d = d.join(split, on="contig", how="anti")
+        cov.update(d.group_by("contig").agg(pl.col("v").median()).iter_rows())
+    if held:
+        cov.update(pl.concat(held).group_by("contig").agg(pl.col("v").median()).iter_rows())
+    return cov
+
+
 def _batched_summary(grid, logp_fn, n, batch=2000):
     """grid.summarize over units in batches; logp_fn(slice) -> log densities [b, M, G].
 
@@ -600,9 +631,8 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # fragments and the estimates. Against Hi-C on ZymoFecal, flags on contigs below 5x were confirmed for 12.5%
     # (81% at >= 10x).
     # With --strand-sites auto or groups some occurrences are stored as two single-strand sites (column half); their reads
-    # are doubled here, so that the coverage of a contig does not depend on how many of its sites were cut.
-    n_site = pl.col("n") * (1 + pl.col("half")) if "half" in pl.scan_parquet(parts).collect_schema().names() else pl.col("n")
-    cov_of = dict(pl.scan_parquet(parts).group_by("contig").agg(n_site.median()).collect().iter_rows())
+    # are doubled (contig_coverage), so that the coverage of a contig does not depend on how many of its sites were cut.
+    cov_of = contig_coverage(parts)
     # motif groups whose methylation is partial on many contigs of many genomes are caller noise:
     # they are dropped from every pass below (caller fit, likelihood tables, evidence)
     drop = []
@@ -823,13 +853,14 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
 
     # score every contig against every bin; binned contigs leave-one-out, so their own bin's profile
     # is built without them
-    # (their Lp rows are the only ones the leave-one-out scores read: the rest is not kept, unless the unbinned
-    # prior reads the unbinned contigs' rows)
-    all_lp_rows = unknown_prior == "unbinned"
+    # (their Lp rows are the only ones the leave-one-out scores read: the rest is not kept. The unbinned prior reads
+    # every contig's state terms, which the scoring computes row by row as it goes (state_terms): it used to
+    # keep every contig's Lp row to the end of the run instead, 2 x the contig tables at the peak)
     unknown_prof = None   # the unknown hypothesis of the expected evidence: None = the community draw (log_pi)
     unknown_states = None  # the same as (l_off, l_on, c) for the reverse direction; None = the community draw's
     c_unb = None          # the unbinned-genome model's methylated share per group (--unknown-prior unbinned)
-    sc = model.score(L_t, lp_rows=None if all_lp_rows else [i for i, c in enumerate(targets) if c in host_set])
+    sc = model.score(L_t, lp_rows=[i for i, c in enumerate(targets) if c in host_set],
+                     state_terms=unknown_prior == "unbinned", spill_dir=None if tables_in_memory else tmp)
     _log(f"scores: {len(targets)} contigs against {H} bins and an unbinned genome")
     if unknown_prior == "unbinned":
         # the unbinned-genome model draws each motif group's state at the frequency seen among the unbinned
@@ -851,6 +882,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         _log(f"unbinned-genome prior from {int(ub.sum())} unbinned contigs: methylated share per group "
              f"median {np.median(c_unb):.3f} (among bins {np.median(q_bins):.3f})")
         del off, on
+        sc.off = sc.on = None
     elif unknown_prior != "bins":
         raise ValueError(f"unknown unknown_prior {unknown_prior!r}")
     # each contig's methylated fraction per group with its 95% interval (for the effect-size gate below). Group
