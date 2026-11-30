@@ -25,7 +25,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.26", "scipy>=1.11", "polars>=1.2"]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "polars>=1.27"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-xdist>=3"]
