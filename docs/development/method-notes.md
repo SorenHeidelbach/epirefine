@@ -515,8 +515,8 @@ sample-specific picture of how short a contig can be and still be placed reliabl
 The calibration is the one of §7.1-7.4 (that of 0.10), with one change since 0.11.1, `bin-parsimony`: the relatives
 test takes its standard error from a bootstrap over bins (400 replicates resampling whole source bins) instead of
 over single pieces. The evidence for relatives comes from sibling pairs of bins, and a few bins hold most of it
-(ZymoFecal, Nanomotif 1.3.0 motifs, development: 5 of 213 bins held 44% of the test-B gain), so pieces are not
-independent: the gain 0.142 is 2.9 SE over pieces but 1.8 SE over bins, and the relatives model that the per-piece SE
+(ZymoFecal, Nanomotif 1.3.0 motifs, development: 5 of 213 bins held 44% of the test-B gain). Pieces are therefore not
+independent: the gain 0.142 is 2.9 SE over pieces but 1.8 SE over bins. The relatives model that the per-piece SE
 let the test select sent $p_\text{unknown}$ to 1 (no inclusions). On the simulated look-alikes, where every bin has an
 unbinned sibling, the gain stays at 5 SE over bins (development). Since 0.12 the unknown model is no longer chosen
 (§7.7): `bin-parsimony` is built in and only sets how the relatives statistic's standard error is computed; it
@@ -570,9 +570,9 @@ since `bin-parsimony`). That choice is removed. Every run now:
 4. makes the decisions (§8) with that $\hat p$ at the calibrated $T$;
 5. runs the methylation-evidence check after the decisions, at the same $T$ (§8.5).
 
-**Why.** The choice sat on a knife edge: on ZymoFecal (Nanomotif 1.3.0 motifs, development) the statistic was 0.4 to
-1.9 SE on five sets of calibration pieces, and on three tuning sets the switch chose relatives in 20%, 13.5% and
-2.5% of 200 resamples of the calibration bins; every replayable flip ended with no or almost no inclusion (the
+**Why.** The choice sat on a knife edge. On ZymoFecal (Nanomotif 1.3.0 motifs, development) the statistic was 0.4 to
+1.9 SE on five sets of calibration pieces. On three tuning sets the switch chose relatives in 20%, 13.5% and
+2.5% of 200 resamples of the calibration bins. Every replayable flip ended with no or almost no inclusion (the
 relatives model absorbs the unbinned contigs, $\hat p \to 1$). With the switch removed and the share at $T = 1$,
 200 of 200 resamples kept the outcome on each set (dev log D61-D63; development data).
 
@@ -616,7 +616,7 @@ not separate: from a single calibration piece the fit usually lands at the never
 are right (stress set 2, development: tens of runs, flag precision 100%), so a guard on few pieces would remove
 correct calls. The three stress runs at the cap made no call under option E anyway (the contamination rate falls to
 0 at $T = 20$, and every contig has evidence / $T$ below 3; $\hat p$, which option E estimates at $T = 1$ and so
-does not depend on the calibrated temperature (§7.7), was 0 on those runs); the guard makes this explicit and
+does not depend on the calibrated temperature (§7.7), was 0 on those runs). The guard makes this explicit and
 guarantees it on data where some calls would survive $T = 20$. A fixed fallback temperature was rejected: $T = 1$
 on one of those runs placed 25 contigs, one wrongly, where the calibration had found the scores untrustworthy.
 

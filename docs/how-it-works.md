@@ -2,7 +2,7 @@
 
 EpiRefine turns the reads at motif sites into a probability for every contig and every bin, in six steps. Every
 model parameter is estimated from your own sample; nothing is trained elsewhere. The decision thresholds (for
-example 0.5 to flag, 0.9 to include) are fixed defaults that were chosen during development; calls need 10 reads per
+example 0.5 to flag, 0.9 to include) are fixed defaults that were chosen during development. Calls need 10 reads per
 site and 5 kb (a user choice of 2026-11-26, the gate at which the benchmarks report).
 
 [The idea](#the-idea) · [1. Motif sites](#1-motif-sites) · [2. Basecaller noise](#2-basecaller-noise) ·
@@ -18,7 +18,7 @@ cell: on the chromosome, and usually on the plasmids and phages it carries as we
 between genomes. Nanopore reads record it, base by base.
 
 So every contig carries a methylation signature, and a contig that belongs to a bin should have the bin's. A
-contig whose signature contradicts its bin is probably from another genome; an unbinned contig whose signature
+contig whose signature contradicts its bin is probably from another genome. An unbinned contig whose signature
 matches one bin probably belongs there. This signal is measured separately from GC content, k-mer composition and
 coverage, which are what binners use, so it can find errors that binning cannot see. It is not fully independent of
 them: decisions need enough coverage, and in bins without methylated motifs the remaining signal (how often the
@@ -28,24 +28,25 @@ basecaller calls unmethylated sites modified) follows GC content.
 
 EpiRefine reads the modkit pileup once and keeps only the motif sites: each occurrence of a motif from Nanomotif's
 list, with the number of reads at it (*n*) and the number called modified (*k*). The two strands of a palindrome
-form one site, and so do the two strands of a motif listed with its reverse complement, unless the base on one
-strand is also a site of another motif group and the base on the other strand is not (in ATCGATC the + strand A of
-ATCGAT is also the A of GATC): then each strand is its own site, so that a genome that methylates only one of the two
-motifs does not show a half-methylated site (`--strand-sites groups`, the default since 0.13; `--strand-sites sum`
-sums the two strands always, as up to 0.12.0). No site is turned into a yes/no call; the counts themselves are used.
+form one site, and so do the two strands of a motif listed with its reverse complement. There is one exception: the
+base on one strand is also a site of another motif group and the base on the other strand is not (in ATCGATC the +
+strand A of ATCGAT is also the A of GATC). Then each strand is its own site, so that a genome that methylates only
+one of the two motifs does not show a half-methylated site. This is `--strand-sites groups`, the default since 0.13;
+`--strand-sites sum` always sums the two strands, as up to 0.12.0. No site is turned into a yes/no call; the counts themselves are used.
 
 Motifs that cover almost the same sites (at least 90% shared, `--min-jaccard`: for example a motif and its reverse
 complement, or two spellings of one motif) are merged into **motif groups**. A motif and a more specific variant of
-it, such as GATC and RGATCY, share too few sites for that and stay separate groups; a site matched by several groups
+it, such as GATC and RGATCY, share too few sites for that and stay separate groups. A site matched by several groups
 counts once, in the most specific one (an RGATCY site counts for RGATCY, not for GATC). Groups whose calls look like
-basecaller noise rather than methylation are dropped.
+basecaller noise, not methylation, are dropped.
 
 ## 2. Basecaller noise
 
 The basecaller is not perfect: at an unmethylated site some reads are called modified, and at a methylated site
 some are not. For each motif group EpiRefine learns how many reads to expect called modified at an unmethylated and
-at a methylated site (two beta-binomial distributions), using the bins themselves as examples: bins where almost no
-reads are modified at the group's sites show the unmethylated pattern, bins where most are show the methylated one.
+at a methylated site (two beta-binomial distributions). It uses the bins themselves as examples: bins where almost no
+reads are modified at the group's sites show the unmethylated pattern, and bins where most are show the methylated
+one.
 
 With this, every site says how much more likely its counts are if it is methylated. For example, at RGATCY on a
 fecal sample about 4% of reads are called modified at unmethylated sites and 85% at methylated ones. A site with 9
@@ -56,7 +57,7 @@ with 4 of 10 says little either way.
 
 A contig is many sites. If a fraction φ of its sites in a motif group is methylated, the counts at all of them
 together give a curve over φ: how likely the contig's reads are for each possible fraction. The curve peaks near the
-contig's true fraction and narrows as it has more sites; a contig with no sites in a group gives a flat curve and
+contig's true fraction and narrows as it has more sites. A contig with no sites in a group gives a flat curve, and
 that group says nothing about it.
 
 ## 4. Bin fingerprints
@@ -68,8 +69,8 @@ its own pieces are left out of its bin's fingerprint.
 
 EpiRefine also describes "a genome without a bin": a contig from an unbinned genome has unknown methylation, drawn
 motif group by motif group. How often such a genome methylates each motif group is estimated from the unbinned
-contigs themselves (`unbinned_prior.tsv`), not from the bins: the motif table lists only the bins' motifs, so most
-unbinned genomes carry few of them, and a contig lacking every listed motif is then no evidence for a bin that lacks
+contigs themselves (`unbinned_prior.tsv`), not from the bins. The motif table lists only the bins' motifs, so most
+genomes without a bin carry few of them. A contig lacking every listed motif is then no evidence for a bin that lacks
 them too. (Up to 0.12.0 the rates came from the bins, `--unknown-prior bins`.)
 
 ## 5. Evidence
@@ -87,17 +88,17 @@ two scores is the evidence for one explanation over the other (in nats; 2.3 nats
 ## 6. Calibration
 
 Raw evidence is too confident, because sites on a contig are not independent (neighbouring sites share reads, and
-methylation varies a little along a genome). EpiRefine calibrates it on the sample itself: it cuts pieces of 2-100 kb
-from binned contigs, scores each as if it were unbinned (with the piece removed from its bin), and also with its bin
-removed, where the right answer is "no bin". It then chooses the **temperature**, a single factor that divides all
+methylation varies a little along a genome). EpiRefine calibrates it on the sample itself. It cuts pieces of 2-100 kb
+from binned contigs and scores each as if it were unbinned (with the piece removed from its bin). It also scores each
+with its bin removed, where the right answer is "no bin". It then chooses the **temperature**, a single factor that divides all
 evidence, that makes these known answers come out with calibrated probabilities on average. The probabilities are
 calibrated on these pieces of binned genomes, not on contigs of genomes without a bin. On a fecal development
 sample the temperature was 5.0 (Nanomotif 1.1.3 motif table; 5.02 with the 1.3.0 table and version 0.12), so 100 nats of raw evidence count as 20. The
 temperature that would fit each piece length alone rises with length (there from 2.7 at 2 kb to 14.7 at 500 kb), so
 one temperature leaves very long contigs overconfident. The temperature is chosen from a grid of 31 values between
 0.2 and 20, each about 17% above the one before. Unless `--allow-sharpening` is given, it is at least 1.082, the
-lowest grid value at or above 1 (the pieces are easier to place than real
-unbinned contigs, so they can show that the evidence is too confident, but not that it is too timid). The
+lowest grid value at or above 1. The pieces are easier to place than real
+unbinned contigs, so they can show that the evidence is too confident, but not that it is too timid. The
 calibration results are in `calibration/`.
 
 Two checks come with the calibration:
@@ -116,8 +117,8 @@ Two checks come with the calibration:
 
 From the calibrated evidence EpiRefine computes, for every contig, the probability of each bin and of "no bin". The
 share of unbinned contigs that come from genomes without a bin is estimated from the unbinned contigs (at
-temperature 1, where it does not move with the temperature), and the share of binned contigs that are
-contaminants from the binned contigs. Then:
+temperature 1, where it does not move with the temperature). The share of binned contigs that are
+contaminants is estimated from the binned contigs. Then:
 
 | Decision | When |
 |---|---|
@@ -152,12 +153,12 @@ stretches are reported (`foreign_segments`). Nothing is split.
 
 ## Limits
 
-- **Coverage and length.** Calls need 10 reads per motif site, 5 kb and enough sites (5 reads and 1 kb up to 0.12);
-  on a complex fecal development sample these limits leave 13% of the contigs and 48% of the sequence to be judged
-  (25% and 69% at 5x and 1 kb), and most plasmids and viruses get no call.
+- **Coverage and length.** Calls need 10 reads per motif site, 5 kb and enough sites (5 reads and 1 kb up to 0.12).
+  On a complex fecal development sample these limits leave 13% of the contigs and 48% of the sequence to be judged
+  (25% and 69% at 5x and 1 kb). Most plasmids and viruses get no call.
 - **Genomes with the same methylation**, such as very close strains, cannot be told apart. When both have bins,
   EpiRefine keeps several bins in the credible set or leaves the contig where it is. When only one has a bin, the
-  contigs of the other are placed into that bin, because a genome without a bin is modelled as a random genome of
+  contigs of the other are placed into that bin. A genome without a bin is modelled as a random genome of
   the community, and such contigs fit the bin better (on simulated development sets, 112 such placements over three
   sets). On such samples the temperature also rises, so more short contigs get no call. A relatives statistic
   above about 2 warns of this.
@@ -166,8 +167,8 @@ stretches are reported (`foreign_segments`). Nothing is split.
   its inclusions by about 17%.
 - **Bins without methylation** match every unmethylated contig; inclusions and moves into them need P ≥ 0.95.
 - **Mobile elements methylated unlike their host**, such as phages with their own methyltransferases or high-copy
-  plasmids that are partly unmethylated, are left unbinned rather than placed with their host when unbinned, and can
-  be flagged as contaminants when binned (on the fecal sample, 4 of the 8 binned plasmids and viruses with a
+  plasmids that are partly unmethylated. When unbinned, they are left unbinned and not placed with their host. When
+  binned, they can be flagged as contaminants (on the fecal sample, 4 of the 8 binned plasmids and viruses with a
   decision).
 - **Results depend on the motif table**: extra motifs that no bin methylates lowered how many contigs were put back
   (measured with 0.11; see the [FAQ](faq.md#must-the-motifs-come-from-nanomotif)).

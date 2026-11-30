@@ -73,7 +73,7 @@ where the evaluations report them. Most users only set the inputs, `--out` and `
 
 ## Model and calibration
 
-EpiRefine calibrates its probabilities on pieces of the sample's own bins; these options override what it
+EpiRefine calibrates its probabilities on pieces of the sample's own bins. These options override what it
 estimates. Leave them unset unless you are testing the model.
 
 | Option | Default | What it does |
@@ -127,10 +127,10 @@ The cache is reused when its key matches: the assembly and the pileup (path, siz
 fingerprint of a few 1 MiB blocks at the start, middle and end of each file; small files are hashed whole), the
 motif list, the motif groups (which depend on `--seed`, `--group-sample-mb` and `--min-jaccard`) and the site
 rules `--shared-sites`, `--complement-pairs` and `--strand-sites`. `--calibration-seed` and every decision
-option leave it valid. A cache written by 0.12.0 or earlier holds `--strand-sites sum` sites: a run at the default
+option leave it valid. A cache written by 0.12.0 or earlier holds `--strand-sites sum` sites. A run at the default
 `groups` rebuilds it in place, overwriting its sites (the log says "inputs differ (strand_sites)" and that
 `--strand-sites sum` would reuse it; `epirefine cache check` says the same beforehand).
-Caches written before 0.12 have no fingerprint (format 1); they are reused on path, size and
+Caches written before 0.12 have no fingerprint (format 1). They are reused on path, size and
 time as before, and the log says so.
 
 ```bash

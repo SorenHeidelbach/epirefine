@@ -1,7 +1,7 @@
 # Getting started
 
 This guide takes you from nanopore reads to refined bins in five steps. Steps 1 and 2 make the two inputs that come
-from the reads; if you already have a modkit pileup and Nanomotif's `bin-motifs.tsv`, go to step 3.
+from the reads. If you already have a modkit pileup and Nanomotif's `bin-motifs.tsv`, go to step 3.
 
 [Try the example data](#try-it-on-the-example-data) ·
 [1. Map the reads](#1-map-the-reads-with-their-methylation-tags) ·
@@ -27,10 +27,10 @@ from the reads; if you already have a modkit pileup and Nanomotif's `bin-motifs.
 The repository (and the source distribution) holds a small example in `tests/data/example_community`: a
 **synthetic** community made by the test suite's generator (`tests/synth.py`, seed 1), not real reads. Five
 simulated genomes (1.1 Mb in 56 contigs); four of them have bins (`binA`, `binB`, `binC`, and `binE` of a single
-contig) and one has none. Each genome methylates its own combination of the 12 motifs in `bin-motifs.tsv` (the
-binless genome also methylates a motif that no bin has, so the table lacks it, as Nanomotif's would), and the pileup
+contig) and one has none. Each genome methylates its own combination of the 12 motifs in `bin-motifs.tsv`. The
+genome without a bin also methylates a motif that no bin has, so the table lacks it, as Nanomotif's would. The pileup
 holds simulated read counts at the motif sites only. The binning has planted errors: four contigs put in the bin of
-another binned genome, one contig of the binless genome put in a bin, six members of `binA`, `binB` and `binC` left
+another binned genome, one contig of the genome without a bin put in a bin, six members of `binA`, `binB` and `binC` left
 unbinned, an unbinned exact copy of a binned contig and a second copy of it in a wrong bin, an unbinned contig below
 1 kb and a binned one at about 2x coverage. The four files take 1.6 MB.
 
@@ -54,9 +54,9 @@ and `cut -f5 example_out/contig_decisions.tsv | sort | uniq -c` should count 29 
 2 `contaminant`, 5 `unbinned`, 7 `too_short` (the contig below 1 kb and six binned 4 kb contigs: calls need 5 kb), and
 1 each of `redundant`, `low_coverage` and `sole_contig_of_bin`. The
 six flagged contigs are the six planted ones: four are moved back to their own genome's bin, and two stay out of
-every bin (the contig of the binless genome, and the misplaced copy, whose way back is closed because its sequence
-is already in the right bin). The six missing members are included, the unbinned copy is `redundant`, and the
-binless genome's five unbinned contigs stay `unbinned`. A log line `WARNING: 1 bins show two methylation states`
+every bin. These two are the contig of the genome without a bin, and the misplaced copy, whose way back is closed
+because its sequence is already in the right bin. The six missing members are included, the unbinned copy is `redundant`, and the
+five unbinned contigs of the genome without a bin stay `unbinned`. A log line `WARNING: 1 bins show two methylation states`
 about `binA` is expected: the planted contaminants make it look like two genomes. `tests/test_example_data.py`
 checks this run. Being synthetic, these data are easy: they show the files and the workflow, not the accuracy to
 expect on real samples.
@@ -87,8 +87,8 @@ Nanomotif finds the motifs methylated in each bin:
 nanomotif motif_discovery assembly.fasta pileup.bed -c contig_bin.tsv --out nanomotif -t 16
 ```
 
-This writes `nanomotif/bin-motifs.tsv`. EpiRefine uses only the list of motifs from it; which bins methylate which
-motif it measures again from the reads.
+This writes `nanomotif/bin-motifs.tsv`. EpiRefine uses only the list of motifs from it. It measures again from
+the reads which bins methylate which motif.
 
 ## 3. Run EpiRefine
 
@@ -105,7 +105,7 @@ epirefine run \
 What happens, in order (the log shows each step):
 
 1. The pileup is read once and reduced to the motif sites (a 330 GB pileup became 2.7 GB of motif sites; with an encoded copy of the assembly the cache was 5.1 GB). The cache
-   is kept in `epirefine_out/cache`; a rerun with the same inputs skips this step.
+   is kept in `epirefine_out/cache`, and a rerun with the same inputs skips this step.
 2. EpiRefine learns, per motif, how the basecaller behaves at methylated and unmethylated sites.
 3. It builds a methylation fingerprint for every bin, robust to the bin's own contaminants.
 4. It calibrates its probabilities on pieces cut from your own bins.
@@ -113,7 +113,7 @@ What happens, in order (the log shows each step):
 
 **Time and memory.** A community of 25-35 Mb with a 4-6 GB pileup takes a few minutes at most and about 1-2 GB.
 For a complex fecal sample (2.6 Gb assembly, 490 bins, 330 GB pileup), the first read of the pileup took 2.4 hours
-with 2 workers (0.10.1) and everything after it 13.5 minutes with 12 workers (0.11.0), with 25.5 GB in the main
+with 2 workers (0.10.1). Everything after it took 13.5 minutes with 12 workers (0.11.0), with 25.5 GB in the main
 process plus the workers. Since 0.12 the two largest tables are kept in temporary files in the output folder while
 the run goes (about 12 GB on that sample; `--temp-dir` puts them elsewhere, `--tables-in-memory` keeps them in
 memory). Measurements per version are in the [FAQ](faq.md#how-long-does-it-take-and-how-much-memory).
@@ -169,8 +169,8 @@ awk 'NR==FNR { if (FNR > 1) bin[$1] = $2; next }
      out     { print > out }' epirefine_out/new_contig_bin.tsv assembly.fasta
 ```
 
-Contigs that were only flagged are not in any bin; `decontaminated_contig_bin.tsv` has the bins with contaminants
-removed but nothing added, if you want to judge the two steps separately (for example with CheckM2).
+Contigs that were only flagged are not in any bin. To judge the two steps separately (for example with CheckM2), use
+`decontaminated_contig_bin.tsv`: it has the bins with contaminants removed but nothing added.
 
 ## Next
 

@@ -136,8 +136,8 @@ pileup's valid calls (`N_valid`, column 10 of modkit's bedMethyl) are summed ove
 the contig's `coverage` is the median of these sums over all its motif sites (every motif group, including groups
 the noise filter drops). A site of a palindromic motif (such as GATC), or of a motif listed with its reverse
 complement, holds both strands (with the default `--strand-sites groups` except where the two strands' bases are sites
-of different motif groups; with `--strand-sites sum` always), so its count is the valid calls of both strands
-summed; a site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
+of different motif groups; with `--strand-sites sum` always). Its count is then the valid calls of both strands
+summed. A site of any other motif is one strand. "10x" (the default call gate) therefore means a median of 10 valid
 calls per site: at a given read depth a palindromic site counts about twice what a one-strand site counts, and the
 median mixes the two kinds in the proportions the contig's motifs have. Valid calls exclude reads that modkit
 filtered or could not call at the site, so they are below the read depth. With `--strand-sites groups` (the default) or `auto`
@@ -264,8 +264,8 @@ in this sample deserve a second look; no threshold for it has been validated.
 
 #### Reading the calibration check
 
-The probabilities are calibrated on pieces cut from the binned genomes, not on genomes without a bin: test B only
-removes a piece's own bin, which is not the same as a genome that never had a bin, so `calibration_check.tsv` says
+The probabilities are calibrated on pieces cut from the binned genomes, not on genomes without a bin. Test B only
+removes a piece's own bin, which is not the same as a genome that never had a bin. So `calibration_check.tsv` says
 how well the probabilities fit pieces of binned genomes, and nothing direct about contigs of genomes without a bin.
 In each row, an `observed_over_expected` near 1 means the probabilities in [0.9, 0.999) match the errors on those
 pieces, and an interval (`lo95`, `hi95`) wholly above 1 means more errors than the probabilities say.
