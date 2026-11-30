@@ -5,9 +5,12 @@ import pytest
 
 
 def _one_thread(model, H1, H0, bins, temperature, states, batch=256):
-    """margin_unknown_vs_bin as of 0.13.0 as first built (every step on the calling thread)."""
+    """margin_unknown_vs_bin as of 0.13.0 as first built (every step on the calling thread). With the log-sum it used,
+    scipy's: epirefine.model.logsumexp has the bits of scipy 1.15 and later only, and before 1.15 scipy summed in
+    another order (last-bit differences under the lowest allowed scipy, 1.11)."""
+    from scipy.special import logsumexp
+
     from epirefine.assignability import asimov
-    from epirefine.model import logsumexp
     l_off, l_on, c = states
     c = np.asarray(c, np.float64)
     unk = np.logaddexp(np.log1p(-c)[:, None] + l_off, np.log(c)[:, None] + l_on)

@@ -165,6 +165,11 @@ chosen with six real community samples with Hi-C in view. The user has not yet r
   - Test community: pass 1.4 s -> 1.2 s, part file identical.
 - A test helper (`kernels_reference.compare_range`) compared the compiled reader with itself: `_run_range` takes the
   reader whenever it can. It now switches the reader off for the Python side.
+- **polars must be >= 1.27 (was >= 1.2).** Before 1.27, `read_csv` took the number of columns from a block's first
+  row: a pileup block whose first row is short (fewer than 12 fields) stopped the Python pileup pass with
+  `OutOfBoundsError` instead of reading the row as a site without counts (dropped). Found by the lowest-versions
+  job once the kernels came into the wheel (its pileup tests ran there for the first time). No change to results
+  with polars 1.27 or later.
 
 ### Changed
 - **Expected evidence against the unknown the posteriors use** (fix, contig-model review 2026-11-27). E
