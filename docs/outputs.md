@@ -38,7 +38,8 @@ One row per contig of the assembly.
 | `new_bin` | its bin after refinement (empty = none) |
 | `p_contaminant` | binned contigs: probability that it does not belong to its bin |
 | `methylome_difference` | binned contigs: the largest gap between the contig's 95% interval for a motif group's methylated fraction and the bin's level; a flag needs at least `--min-methylome-difference` (0.4) |
-| `redundancy_with_bin` | share of the contig's 21-mers already in the bin it would join (checked for inclusions) |
+| `redundancy_with_bin` | share of the contig's sampled 21-mers already in the bin it would join (checked for inclusions and moves). With the default `--redundancy-order coverage` the bin includes the candidates accepted before this one ([redundancy check](#redundancy-check)) |
+| `redundant_with` | for a contig the redundancy check did not let join (status redundant, or a flagged contig whose move was dropped): the contigs holding its 21-mers, as `name:share` (share of the contig's sampled 21-mers found in that contig), largest first, separated by `;`: the bin's given members and the candidates accepted before it; those holding at least 10% (at most five), else the largest one; empty for every other contig |
 | `best_alternative`, `p_best_alternative` | the most probable home other than its own bin, and its probability among the alternatives; `unknown` = a genome without a bin |
 | `map`, `p_map` | the most probable explanation overall (own bin, another bin or `unknown`) and its probability |
 | `p_unknown` | probability that the contig comes from a genome without a bin |
@@ -69,7 +70,7 @@ One row per contig of the assembly.
 | `mixed` | a long binned contig that is partly its bin's and partly another genome's; nothing is split | yes, in its bin |
 | `included` | unbinned; one bin has probability ≥ 0.9 (≥ 0.95 for a bin without detected methylation) | yes, in that bin |
 | `unbinned` | unbinned; no bin is probable enough | no |
-| `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin (an assembly duplicate) | no |
+| `redundant` | unbinned; would be included, but ≥ 30% of its 21-mers are already in that bin, or in a contig accepted into that bin before it (an assembly duplicate or a strain copy; `redundant_with` names them) | no |
 | `sole_contig_of_bin` | the only contig of its bin, so there is no profile without it to compare it with | yes, unchanged |
 | `no_methylation_evidence` | a no call: the contig would be `kept` or `unbinned`, but its `expected_evidence` (unbinned: also `expected_evidence_reverse`) is below `--min-evidence`, or it has no sites. It means that its bin cannot be told from the genome without a bin that the posteriors use, or that it has too few sites; it is not a sign of contamination. Set last, after every flag and inclusion: it never changes a bin, and a flag, move or inclusion with a low `expected_evidence` stays a call | binned: yes, unchanged |
 | `low_coverage` | `coverage` below `--min-contig-coverage` (10; 5 up to 0.12): no call | binned: yes, unchanged |
@@ -117,6 +118,17 @@ How each is measured:
   reverse complement counted together); each bin window is compared with the bin without it. The same windows serve
   GC and k-mer. Not assessable (empty) when the bin cannot hold 20 disjoint windows of the length used. The windows
   come from a random generator per contig and bin, seeded from `--seed`: the same for any number of workers.
+
+### Redundancy check
+
+A contig is included (or moved) only when it adds sequence to the bin: if 30% or more of its sampled 21-mers
+(`--max-redundancy`) are already there, it becomes `redundant` (a flagged contig stays `contaminant`). By default
+(`--redundancy-order coverage`) the candidates of one bin are checked one after another, and each accepted one joins
+the bin before the next is checked, so two or more unbinned copies of one region (strain copies, haplotigs) are not
+all included. The order: closest to the bin's coverage first (smallest |log(`coverage_fold`)|, the fold of the
+[placement warnings](#placement-warnings); not assessable last), then the higher `p_best_alternative`, the longer
+contig, the contig name. `--redundancy-order probability` (formerly `sequential`) takes the most probable first;
+`independent` (the default up to 0.13.0) checks every candidate against the bin as given only.
 
 ### Coverage and the two gates
 

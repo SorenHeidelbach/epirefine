@@ -300,7 +300,8 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
                   redundancy: np.ndarray | None = None, evidence: np.ndarray | None = None, min_evidence: float = 3.0,
                   coverage: np.ndarray | None = None, low_coverage: np.ndarray | None = None,
                   too_short: np.ndarray | None = None, regional: dict | None = None, withhold_candidates: bool = False,
-                  warnings: dict | None = None, evidence_reverse: np.ndarray | None = None):
+                  warnings: dict | None = None, evidence_reverse: np.ndarray | None = None,
+                  redundant_with: np.ndarray | None = None):
     """Nanomotif-compatible files + epirefine's per-contig decision table. withhold_candidates (the calibration
     guard fired, so the run makes no call): include_contigs.tsv is written with its header and no row, so that no
     candidate reads as an inclusion to a tool that applies the file by its confidence labels. warnings (placement
@@ -389,6 +390,9 @@ def write_outputs(out, contigs: list[str], lengths: dict, given: np.ndarray, bin
         "new_bin": new_bin, "p_contaminant": ref.p_foreign,
         "methylome_difference": methylome_difference if methylome_difference is not None else np.full(len(contigs), np.nan),
         "redundancy_with_bin": redundancy if redundancy is not None else np.full(len(contigs), np.nan),
+        # the contigs (given members, or candidates accepted before it) holding the k-mers of a candidate dropped by
+        # the redundancy check, as name:share; empty elsewhere
+        "redundant_with": (list(redundant_with) if redundant_with is not None else [""] * len(contigs)),
         "best_alternative": [labels[k] for k in ref.best_alt], "p_best_alternative": ref.p_best_alt,
         "map": [labels[k] for k in P.argmax(1)], "p_map": P.max(1), "p_unknown": P[:, -1],
         "credible_set_95": [",".join(credible_set(row, labels)) for row in P],

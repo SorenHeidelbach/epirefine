@@ -83,7 +83,7 @@ def test_decision_table_has_the_documented_columns(community, base_run):
     df = base_run.table("contig_decisions.tsv")
     assert df.columns == [
         "contig", "length", "n_sites", "given_bin", "status", "new_bin", "p_contaminant", "methylome_difference",
-        "redundancy_with_bin", "best_alternative", "p_best_alternative", "map", "p_map", "p_unknown",
+        "redundancy_with_bin", "redundant_with", "best_alternative", "p_best_alternative", "map", "p_map", "p_unknown",
         "credible_set_95", "expected_evidence", "expected_evidence_reverse", "coverage", "p_regional_foreign", "p_regional_mixed",
         "foreign_segments", "segment_bins",
         # placement warnings (on by default; absent with --no-warnings)

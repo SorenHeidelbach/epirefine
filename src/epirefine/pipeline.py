@@ -30,7 +30,7 @@ from .model import (LOO_BATCH, LOO_THREADS_MIN, FittedModel, _cores, _n_threads,
                     unbinned_state_frequencies, unknown_score)
 from .motifs import (build_records, describe_groups, group_motifs, noisy_groups, redundancy_weights,
                      specificity_ranks)
-from .redundancy import inclusion_redundancy
+from .redundancy import candidate_ranks, inclusion_redundancy_detail, normalise_order
 from . import composition, placement_warnings as pwarn
 from .refine import bin_evidence_table, flagged_share_per_bin, regional_pattern, withdraw_as_mixed, write_outputs
 from .sites import EncodedAssembly, RowFile, drop_pages, table_file_error, extract_sites, same_pairs, unit_tables
@@ -454,7 +454,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
         shared_sites="sample", complement_pairs="sequence", strand_sites="groups", noise_max_off_share=1.0,
         regional_leave_out="chunk", regional_withdraw="vs_foreign",
         regional_tempered=False, gate_leave_out="none", gate_unweighted=False, eps_gated=False,
-        redundancy_order="independent", two_state_warning=0.2,
+        redundancy_order="coverage", two_state_warning=0.2,
         unknown_prior="unbinned", unknown_prior_strength=5.0, siteless_bin_guard=False, unknown_share=None,
         temperature_law="grid", evidence_temperature="median", relatives=None, calibration_seed=None,
         temp_dir=None, tables_in_memory=False, placement_warnings=True,
@@ -1148,20 +1148,32 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
     # don't include contigs whose sequence the target bin already holds (strain variants, haplotigs):
     # methylation can't see redundancy (D21)
     redundancy = np.full(len(targets), np.nan)
+    redundant_with = np.full(len(targets), "", dtype=object)
     if max_redundancy < 1:
         inc = np.flatnonzero(ref.include_bin >= 0)
         members: dict[int, list[int]] = {}
         for i, c in enumerate(targets):
             if given[i] >= 0 and not ref.contaminant[i]:
                 members.setdefault(int(given[i]), []).append(cid[c])
-        # redundancy_order "sequential": candidates of a bin in order of their probability, each accepted one
-        # joining the bin before the next is compared (two unbinned copies of one sequence are not both included)
-        redundancy[inc] = inclusion_redundancy(asm, [(cid[targets[i]], int(ref.include_bin[i])) for i in inc], members,
-                                               priority=ref.p_best_alt[inc] if redundancy_order == "sequential" else None,
-                                               max_redundancy=max_redundancy)
+        # redundancy_order (user ruling 2026-12-02): "coverage" (default) takes a bin's candidates closest to the
+        # bin's coverage first (|log(coverage / bin coverage)|, the coverage_fold of the placement warnings; ties by
+        # probability, length, name), "probability" the most probable first; each accepted one joins the bin
+        # before the next is compared, so overlapping unbinned copies of one region (strain copies) are not all
+        # included. "independent" (up to 0.13.0) compares every candidate with the given bin only.
+        order = normalise_order(redundancy_order)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            fold = coverage[inc] / pwarn.bin_mean_coverage(coverage, L_arr, given, H)[ref.include_bin[inc]]
+        rank = candidate_ranks(order, [cid[targets[i]] for i in inc], ref.p_best_alt[inc], coverage_fold=fold,
+                               length=L_arr[inc], names=[targets[i] for i in inc])
+        red_inc, over = inclusion_redundancy_detail(asm, [(cid[targets[i]], int(ref.include_bin[i])) for i in inc],
+                                                    members, rank=rank, max_redundancy=max_redundancy)
+        redundancy[inc] = red_inc
+        for i, ov in zip(inc, over):
+            redundant_with[i] = ";".join(f"{asm.names[c]}:{s:.2f}" for c, s in ov)
         drop = inc[redundancy[inc] >= max_redundancy]
         ref.include_bin[drop] = -1
-        _log(f"redundancy: {len(drop)} of {len(inc)} inclusions dropped (>= {max_redundancy:g} of their k-mers already in the bin)")
+        _log(f"redundancy ({order} order): {len(drop)} of {len(inc)} inclusions dropped (>= {max_redundancy:g} of "
+             f"their k-mers already in the bin)")
     # placement warnings (on by default; they block nothing): how far each placed contig is from the bin it is
     # placed into in coverage, GC and tetranucleotide composition (user, 2026-11-27: "Add a warnings cokumns and put
     # all warnings there. Also use the kmer as a warning. Report the magnitude of the divergence")
@@ -1254,7 +1266,7 @@ def run(assembly, pileup, contig_bin, motifs_path, out, min_cov=1, chunk_size=50
                 _log(f"calibration check, test {r['test']}: {r['pieces']} pieces at P {r['p_lo']:g}-{r['p_hi']:g}, "
                      f"{r['observed_errors']} errors against {r['expected_errors']:.1f} expected (observed / expected "
                      f"{oe}){'; most from ' + r['top_source_bins'] if r['top_source_bins'] else ''}")
-    write_outputs(out, targets, lengths, given, bins, ref, n_sites, sole_contig, P, diff, redundancy,
+    write_outputs(out, targets, lengths, given, bins, ref, n_sites, sole_contig, P, diff, redundancy, redundant_with=redundant_with,
                   evidence=evidence, evidence_reverse=evidence_rev, min_evidence=min_evidence, coverage=coverage, low_coverage=low_cov, too_short=short,
                   regional=regional, warnings=warn,
                   withhold_candidates=bool((params.get("calibration_guard") or {}).get("fired")))

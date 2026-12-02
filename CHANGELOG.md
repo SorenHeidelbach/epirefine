@@ -3,6 +3,20 @@
 Versions follow semantic versioning (see `CLAUDE.md`). Each entry lists what changed and its measured
 effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the dev log).
 
+## Unreleased
+
+**Results change: overlapping inclusions into one bin.** The redundancy check compared each inclusion candidate
+only with the bin as given, so several unbinned contigs that overlap each other (strain copies of one region) could
+all be included into the same bin. Now the candidates of a bin are checked one after another and each accepted one
+joins the bin's k-mers before the next is compared (`--redundancy-order coverage`, the new default; user ruling
+2026-12-02). Order: closest to the bin's coverage first (smallest |log(contig coverage / bin coverage)|, the
+`coverage_fold` of the placement warnings), then higher probability, longer, contig name.
+`--redundancy-order probability` takes the most probable first (`sequential`, its name up to 0.13.0, still works);
+`--redundancy-order independent` gives the behaviour of 0.13.0 back.
+
+- New column `redundant_with` in `contig_decisions.tsv`: for a contig dropped by the redundancy check, the contigs
+  (given members, or candidates accepted before it) holding its 21-mers, as `name:share`.
+
 ## 0.13.0 (2026-11-28): Breaking: calls only from 10x and 5 kb; genomes without a bin modelled from the unbinned contigs; no half-sites
 
 **Breaking (behaviour): the call gate.** By default EpiRefine makes calls only for contigs of at least 10x and 5 kb

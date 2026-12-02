@@ -211,10 +211,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="warn about a bin when, in some motif group, the smaller of two methylation states among its "
                         "chunks holds at least this share, or its flagged contigs hold at least this share of the "
                         "bin (bin_evidence.tsv, column warning; reporting only, no decision depends on it)")
-    g.add_argument("--redundancy-order", choices=["sequential", "independent"], default="independent",
-                   help="compare each inclusion candidate with the given bin only (independent), or with the bin plus "
-                        "the inclusions already accepted, most probable first (sequential), so that two unbinned "
-                        "copies of one sequence are not both included")
+    g.add_argument("--redundancy-order", choices=["coverage", "probability", "independent", "sequential"],
+                   default="coverage",
+                   help="how the inclusion candidates of one bin are checked for redundancy: coverage (default) takes "
+                        "them closest to the bin's coverage first, probability the most probable first; each accepted "
+                        "one joins the bin before the next is compared, so overlapping unbinned copies of one region "
+                        "are not all included. independent compares each candidate with the given bin only (the "
+                        "behaviour up to 0.13.0). sequential = probability (its name up to 0.13.0)")
     g.add_argument("--siteless-bin-guard", action="store_true",
                    help="include nothing into a bin without a single motif site (such a bin has no profile; its "
                         "posterior is its prior share)")

@@ -749,9 +749,16 @@ $P(\text{mixed}) > P(\text{foreign})$ (`--regional-withdraw vs_foreign`): the co
 
 Methylation cannot see whether a bin already holds a contig's sequence (a strain variant or haplotig). An inclusion
 or move must add sequence: EpiRefine compares a FracMinHash sketch of the contig (canonical 21-mers, scale 1/50)
-with the union of the sketches of the target bin's unflagged input contigs (`--redundancy-order independent`). If
-at least `--max-redundancy` (0.3) of the contig's sketch is in the bin, the inclusion or move is dropped
-(`redundancy_with_bin`): an unbinned contig becomes `redundant`, a flagged contig stays flagged and joins no bin.
+with the union of the sketches of the target bin's unflagged input contigs. If at least `--max-redundancy` (0.3) of the
+contig's sketch is in the bin, the inclusion or move is dropped (`redundancy_with_bin`): an unbinned contig becomes
+`redundant`, a flagged contig stays flagged and joins no bin; `redundant_with` names the contigs holding its k-mers.
+The candidates of one bin are checked in turn (`--redundancy-order coverage`, the default since the version after
+0.13.0; user ruling 2026-12-02): closest to the bin's coverage first (|log `coverage_fold`|, the coverage of the
+placement warnings), ties by probability, length, name; each accepted candidate joins the bin's sketch before the next
+is compared. Up to 0.13.0 each candidate was compared with the given bin only (`independent`), so several unbinned
+strain copies of one region could all be included into one bin (found on a real sample: most inclusions into
+single-contig bins overlapped another inclusion into the same bin). `probability` (formerly `sequential`) takes the
+most probable first.
 
 ### 8.8 Status
 
