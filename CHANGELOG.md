@@ -3,7 +3,7 @@
 Versions follow semantic versioning (see `CLAUDE.md`). Each entry lists what changed and its measured
 effect on the benchmark suite (`benchmarks/benchmark_suite.py`; history in the dev log).
 
-## Unreleased
+## 0.14.0 (2026-12-02): redundancy check sequential, candidates closest to the bin's coverage first
 
 **Results change: overlapping inclusions into one bin.** The redundancy check compared each inclusion candidate
 only with the bin as given, so several unbinned contigs that overlap each other (strain copies of one region) could
@@ -27,6 +27,11 @@ with another contig of their own genome accepted first; the development sets hol
 Real samples (exploratory, replay on the stored 0.13.0 decisions): six Hi-C samples 28 placements dropped (Hi-C
 agreed with 13, disagreed with none); anaerobic digester inclusions 607 -> 269, into single-contig bins 468 -> 171,
 CheckM2 summed contamination 1,603.5 -> 1,261.0 (original bins 1,046.5).
+
+Known limitations: of overlapping candidates only the one closest to the bin's coverage is kept, which is not
+always the right strain; a right contig that shares repeats with an accepted contig of its own genome can be
+dropped (18 on the development sets); inclusions that do not overlap each other are not limited, so a weakly
+separated sample can still receive many (anaerobic digester: 171 into single-contig bins).
 
 ## 0.13.0 (2026-11-28): Breaking: calls only from 10x and 5 kb; genomes without a bin modelled from the unbinned contigs; no half-sites
 
