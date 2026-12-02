@@ -7,7 +7,7 @@ import polars as pl
 from epirefine.detection import DetectionParams
 from epirefine.grid import Grid
 from epirefine.model import FittedModel, unbinned_state_frequencies, unit_loglik
-from epirefine.redundancy import inclusion_redundancy
+from epirefine.redundancy import candidate_ranks, inclusion_redundancy, inclusion_redundancy_detail, normalise_order
 from epirefine.refine import flagged_share_per_bin, refine, regional_pattern, withdraw_as_mixed
 
 
@@ -90,6 +90,61 @@ def test_redundancy_among_inclusions():
     assert indep[0] < 0.05 and indep[1] < 0.05 and indep[2] > 0.95
     seq = inclusion_redundancy(asm, cands, {0: [0]}, priority=np.array([0.99, 0.95, 0.9]), max_redundancy=0.3)
     assert seq[0] < 0.05 and seq[1] > 0.95 and seq[2] > 0.95
+
+
+def test_coverage_order_ranks_by_coverage_closeness_then_probability_length_name():
+    """--redundancy-order coverage (default since the version after 0.13.0, user ruling 2026-12-02):
+    |log(coverage fold)| ascending; ties by probability (higher first), length (longer first), name."""
+    names = ["a", "b", "c", "d", "e", "f", "g"]
+    fold = np.array([2.0, 0.5, 1.1, 1.1, 1.1, 1.1, np.nan])   # a and b equally far (log 2); g not assessable
+    p = np.array([0.99, 0.95, 0.91, 0.97, 0.97, 0.97, 1.0])
+    length = np.array([10, 10, 10, 5_000, 9_000, 9_000, 10])
+    rank = candidate_ranks("coverage", list(range(7)), p, coverage_fold=fold, length=length, names=names)
+    order = [names[i] for i in np.argsort(rank)]
+    assert order == ["e", "f", "d", "c", "a", "b", "g"]
+    # a fold of 0 or inf (no coverage on either side) goes last, as NaN does
+    r0 = candidate_ranks("coverage", [0, 1], [0.9, 0.99], coverage_fold=[1.5, 0.0], length=[1, 1], names=["x", "y"])
+    assert list(r0) == [0, 1]
+    # probability: the order of "sequential" up to 0.13.0 (ties by position in the assembly)
+    rp = candidate_ranks("sequential", [5, 3, 4], [0.9, 0.95, 0.95])
+    assert list(np.argsort(rp)) == [1, 2, 0]
+    assert candidate_ranks("independent", [0], [0.9]) is None
+    assert normalise_order("sequential") == "probability"
+
+
+def test_two_overlapping_candidates_only_the_coverage_closest_is_included():
+    """Two unbinned strain copies of one region (97% identity) for a bin that does not hold it: compared with the
+    given bin only, both pass; in coverage order only the one closer to the bin's coverage is kept, even though the
+    other is more probable, and the declined one names the accepted one as the contig holding its k-mers."""
+    rng = np.random.default_rng(1)
+    member, region = rng.integers(0, 4, 30_000).astype(np.uint8), rng.integers(0, 4, 30_000).astype(np.uint8)
+    copy = region.copy()
+    snp = rng.choice(len(copy), 900, replace=False)          # 97% identity
+    copy[snp] = (copy[snp] + 1) % 4
+    asm = _Asm([member, region, copy])
+    cands = [(1, 0), (2, 0)]
+    fold = np.array([3.0, 1.2])        # contig 2 is closer to the bin's coverage
+    p = np.array([0.999, 0.95])         # contig 1 is the more probable
+    indep, _ = inclusion_redundancy_detail(asm, cands, {0: [0]}, rank=None, max_redundancy=0.3)
+    assert (indep < 0.05).all()          # the defect: both would be included
+    rank = candidate_ranks("coverage", [1, 2], p, coverage_fold=fold, length=[30_000, 30_000], names=["r1", "r2"])
+    red, over = inclusion_redundancy_detail(asm, cands, {0: [0]}, rank=rank, max_redundancy=0.3)
+    assert red[1] < 0.05 and red[0] >= 0.3
+    assert over[1] == [] and over[0][0][0] == 2 and over[0][0][1] == red[0]
+    # the probability order keeps the other one
+    rank_p = candidate_ranks("probability", [1, 2], p)
+    red_p, over_p = inclusion_redundancy_detail(asm, cands, {0: [0]}, rank=rank_p, max_redundancy=0.3)
+    assert red_p[0] < 0.05 and red_p[1] >= 0.3 and over_p[1][0][0] == 1
+
+
+def test_declined_candidate_names_the_given_members_holding_it():
+    rng = np.random.default_rng(2)
+    m1, m2 = rng.integers(0, 4, 20_000).astype(np.uint8), rng.integers(0, 4, 20_000).astype(np.uint8)
+    dup = np.concatenate([m1[:10_000], m2[:10_000]])       # half of each member
+    asm = _Asm([m1, m2, dup])
+    red, over = inclusion_redundancy_detail(asm, [(2, 0)], {0: [0, 1]}, rank=None, max_redundancy=0.3)
+    assert red[0] > 0.95
+    assert sorted(c for c, _ in over[0]) == [0, 1] and all(0.4 < s < 0.6 for _, s in over[0])
 
 
 def test_two_state_share_sees_a_second_methylome():

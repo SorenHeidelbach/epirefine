@@ -125,7 +125,7 @@ contaminants is estimated from the binned contigs. Then:
 | **Flagged** (`contaminant`) | P(not its bin) ≥ 0.5, and in at least one motif group the contig's 95% interval for its methylated fraction lies ≥ 0.4 from the bin's |
 | **Moved** | flagged, and one other bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
 | **Included** | unbinned, and one bin has P ≥ 0.9 (≥ 0.95 for a bin without detected methylation) |
-| **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin |
+| **Not placed** (`redundant`) | 30% or more of the contig's 21-mers are already in that bin, or in a contig placed there before it (a bin's candidates are taken closest to its coverage first) |
 | **No call** | coverage below 10 (valid calls per motif site, [counted as in outputs.md](outputs.md#coverage-and-the-two-gates)), shorter than 5 kb, or, for a contig that would be kept or stay unbinned, its bin cannot be told from a genome without a bin, or it has too few sites (`no_methylation_evidence`) |
 
 The second condition for a flag keeps many small, consistent shifts (variation within one genome) from adding up to
