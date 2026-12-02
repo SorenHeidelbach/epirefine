@@ -17,6 +17,17 @@ joins the bin's k-mers before the next is compared (`--redundancy-order coverage
 - New column `redundant_with` in `contig_decisions.tsv`: for a contig dropped by the redundancy check, the contigs
   (given members, or candidates accepted before it) holding its 21-mers, as `name:share`.
 
+Measured (one run each). Development, the 30 realistic communities of set 2 (calibration seed 1, rerun) and the grid,
+strain pairs, twins and strain mix (redundancy step replayed on the stored 0.13.0 runs; the replay reproduces the
+rerun exactly on the 30 communities), scorer of the 0.13.0 scores, contigs of at least 10x and 5 kb: E1 and E2
+unchanged everywhere; E3 inclusion recall realistic 1,710/1,876 -> 1,707/1,876, pairs 1,298 -> 1,297/1,500, twins
+360 -> 358/370, strain mix 601 -> 599/608, grid unchanged; E4 inclusion precision realistic 2,722/2,758 ->
+2,715/2,751, others unchanged in rate. The 18 right placements dropped share sequence (repeats, duplicated contigs)
+with another contig of their own genome accepted first; the development sets hold no strain copies to remove.
+Real samples (exploratory, replay on the stored 0.13.0 decisions): six Hi-C samples 28 placements dropped (Hi-C
+agreed with 13, disagreed with none); anaerobic digester inclusions 607 -> 269, into single-contig bins 468 -> 171,
+CheckM2 summed contamination 1,603.5 -> 1,261.0 (original bins 1,046.5).
+
 ## 0.13.0 (2026-11-28): Breaking: calls only from 10x and 5 kb; genomes without a bin modelled from the unbinned contigs; no half-sites
 
 **Breaking (behaviour): the call gate.** By default EpiRefine makes calls only for contigs of at least 10x and 5 kb
